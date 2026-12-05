@@ -11,8 +11,9 @@ import { Classification } from "@/types";
 
 // Bounds the classification request including the response body (ky's
 // `timeout` only covers time-to-headers), so a stalled ML service fails the
-// job for retry instead of hanging the worker.
-const CLASSIFICATION_TIMEOUT_MS = 15_000;
+// job for retry instead of hanging the worker. Must exceed the ML service's
+// 25s image-download timeout, or the service keeps downloading after we retry.
+const CLASSIFICATION_TIMEOUT_MS = 30_000;
 
 const ClassifyResponse = Schema.Struct({
   ...Classification.fields,
