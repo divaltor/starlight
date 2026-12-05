@@ -35,7 +35,8 @@ provider = TracerProvider(resource=resource)
 
 def setup_otel(app: FastAPI) -> None:
     if config.OTEL_EXPORTER_OTLP_ENDPOINT:
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+        # Axiom sometimes stores a batch but answers after the 10s default, which logs a false export failure.
+        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(timeout=30)))
 
     trace.set_tracer_provider(provider)
     # exclude_spans drops the per-ASGI-event "http receive"/"http send" child spans
