@@ -2,7 +2,6 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { expect, test } from "bun:test";
 import { PrismaClient } from "@starlight/utils/generated/prisma/client";
 import { Effect, Layer, ManagedRuntime } from "effect";
-import { Prompt } from "@/context/prompt";
 import { Hindsight } from "@/memory/hindsight";
 import { HindsightRetention } from "@/memory/hindsight-retention";
 import { Memory } from "@/memory/memory";
@@ -10,7 +9,10 @@ import { Database } from "@/services/database";
 
 const databaseUrl = process.env.DATABASE_URL ?? "";
 
-test.skipIf(!databaseUrl)("retains one replaceable transcript document per conversation", async () => {
+// Our product must retain observations in incremental UTC-day documents and replace only affected
+// days on edits, keeping quiet forum topics coherent even across wide message-ID gaps while
+// avoiding O(N^2) full-history replacement and DB OOM.
+test.skipIf(!databaseUrl)("test_retains_only_affected_days_when_new_messages_and_edits_arrive", async () => {
   const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
   const assistantId = 8_100_000_001n;
   const chatId = -8_100_000_001n;
@@ -39,12 +41,15 @@ test.skipIf(!databaseUrl)("retains one replaceable transcript document per conve
       data: { chatId, kind: "chat", ownerKey, threadKey: 0 },
     });
 
+    // Wide messageId gap (10 -> 5011) on the same UTC day simulates a quiet forum topic.
     await client.memoryObservation.createMany({
       data: [
         {
           content: {
             author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
+            forwarded: false,
             messageId: 10,
+            repliedText: null,
             reply: null,
             text: "Use Redis",
             timestamp: "2026-08-28T08:00:00.000Z",
@@ -60,15 +65,17 @@ test.skipIf(!databaseUrl)("retains one replaceable transcript document per conve
         {
           content: {
             author: { firstName: "Bob", isBot: false, lastName: null, username: "bob" },
-            messageId: 11,
+            forwarded: false,
+            messageId: 5011,
+            repliedText: "Use Redis",
             reply: { messageId: 10 },
             text: "Agreed",
-            timestamp: "2026-08-28T08:01:00.000Z",
+            timestamp: "2026-08-28T16:01:00.000Z",
           },
           kind: "fact",
           namespaceId: namespace.id,
           sourceChatId: chatId,
-          sourceMessageId: 11,
+          sourceMessageId: 5011,
           sourceRevision: 0,
           sourceThreadKey: 0,
           visibility: "sameChat",
@@ -82,11 +89,41 @@ test.skipIf(!databaseUrl)("retains one replaceable transcript document per conve
         yield* retention.retainPending(namespace.id);
       }),
     );
+
     await client.memoryObservation.create({
       data: {
         content: {
           author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
+          forwarded: true,
+          messageId: 5020,
+          repliedText: null,
+          reply: null,
+          text: "Forwarded news alert",
+          timestamp: "2026-08-29T09:00:00.000Z",
+        },
+        kind: "fact",
+        namespaceId: namespace.id,
+        sourceChatId: chatId,
+        sourceMessageId: 5020,
+        sourceRevision: 0,
+        sourceThreadKey: 0,
+        visibility: "sameChat",
+      },
+    });
+    await runtime.runPromise(
+      Effect.gen(function* retainSecondDay() {
+        const retention = yield* HindsightRetention.Service;
+        yield* retention.retainPending(namespace.id);
+      }),
+    );
+
+    await client.memoryObservation.create({
+      data: {
+        content: {
+          author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
+          forwarded: false,
           messageId: 10,
+          repliedText: null,
           reply: null,
           text: "Use Postgres, not Redis",
           timestamp: "2026-08-28T08:00:00.000Z",
@@ -101,35 +138,26 @@ test.skipIf(!databaseUrl)("retains one replaceable transcript document per conve
       },
     });
     await runtime.runPromise(
-      Effect.gen(function* replaceConversation() {
+      Effect.gen(function* replaceEditedDay() {
         const retention = yield* HindsightRetention.Service;
         yield* retention.retainPending(namespace.id);
       }),
     );
 
-    expect(retained).toHaveLength(2);
+    expect(retained).toHaveLength(3);
     expect(retained.every((input) => input.bankId === ownerKey && input.items.length === 1)).toBe(true);
-    expect(retained.map((input) => input.items[0]!.document_id)).toEqual(["transcript", "transcript"]);
-    expect(retained.map((input) => input.items[0]!.update_mode)).toEqual(["replace", "replace"]);
-    expect(retained[1]!.items[0]!.content).toBe(
-      Prompt.canonicalEncode([
-        {
-          author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
-          content: "Use Postgres, not Redis",
-          message_id: 10,
-          reply: null,
-          role: "user",
-          timestamp: "2026-08-28T08:00:00.000Z",
-        },
-        {
-          author: { firstName: "Bob", isBot: false, lastName: null, username: "bob" },
-          content: "Agreed",
-          message_id: 11,
-          reply: { messageId: 10 },
-          role: "user",
-          timestamp: "2026-08-28T08:01:00.000Z",
-        },
-      ]),
+    expect(retained.map((input) => input.items[0]!.document_id)).toEqual([
+      "day-2026-08-28",
+      "day-2026-08-29",
+      "day-2026-08-28",
+    ]);
+    expect(retained.map((input) => input.items[0]!.update_mode)).toEqual(["replace", "replace", "replace"]);
+    expect(retained[1]!.items[0]!.content).toBe("[2026-08-29T09:00] Alice (@alice) [forwarded]: Forwarded news alert");
+    expect(retained[2]!.items[0]!.content).toBe(
+      [
+        "[2026-08-28T08:00] Alice (@alice): Use Postgres, not Redis",
+        '[2026-08-28T16:01] Bob (@bob) [reply to Alice (@alice): "Use Postgres, not Redis"]: Agreed',
+      ].join("\n"),
     );
   } finally {
     await runtime.dispose();

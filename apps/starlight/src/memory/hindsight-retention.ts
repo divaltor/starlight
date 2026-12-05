@@ -1,13 +1,12 @@
 import type { MemoryItemInput } from "@vectorize-io/hindsight-client";
 import { Context, Effect, Layer, RcMap, Schedule, Schema, Semaphore } from "effect";
-import { Prompt } from "@/context/prompt";
 import type { ConversationKey } from "@/conversation/key";
 import { Hindsight } from "@/memory/hindsight";
 import { Database } from "@/services/database";
 
 /**
- * Ships recorded observations from Postgres to Hindsight ("retain") and
- * advances the retention watermark bookmark on success.
+ * Ships recorded observations from Postgres to Hindsight ("retain") in
+ * incremental UTC-day windows and advances the retention watermark on success.
  *
  *   pending observations in Postgres
  *           │
@@ -17,7 +16,8 @@ import { Database } from "@/services/database";
  *           │
  *           ▼
  *   processPending
- *   (render full transcript, update_mode: "replace")
+ *   (load only affected UTC days, render clean transcript,
+ *    document_id: "day-YYYY-MM-DD", update_mode: "replace")
  *           │
  *           ▼
  *   Hindsight.retain ────────────▶  cloud brain
@@ -25,22 +25,15 @@ import { Database } from "@/services/database";
  *           ▼
  *   retentionWatermark = observation #N   ◀── the bookmark
  *
- * Triggers:
- * - idleMs: the conversation has been quiet for that long (normal case).
- * - maxPendingChars: pressure valve. A chat that never goes idle keeps
- *   piling up un-retained text; once the summed text length of pending
- *   observations crosses this threshold, retain immediately instead of
- *   waiting (not per-run, a global worker trigger).
- * - correction: a Telegram edited message (editDate set) invalidates facts
- *   already shipped, so retain flushes right away rather than waiting.
- *
  * On failure nothing advances: the watermark only moves after a successful
  * retain round-trip, so the next scan retries the same observations.
  */
 export namespace HindsightRetention {
   const NAMESPACE_CONCURRENCY = 5;
-  const RETENTION_RENDER_VERSION = "conversation-retention-v1";
+  const RETENTION_RENDER_VERSION = "conversation-retention-v2";
   const WORKER_SCAN_INTERVAL = "30 seconds";
+  const REPLY_SNIPPET_CHARS = 80;
+  const BARE_URL = /^https?:\/\/\S+$/iu;
 
   const ObservationContent = Schema.Struct({
     author: Schema.Struct({
@@ -49,11 +42,15 @@ export namespace HindsightRetention {
       lastName: Schema.NullOr(Schema.String),
       username: Schema.NullOr(Schema.String),
     }),
+    forwarded: Schema.optional(Schema.Boolean),
     messageId: Schema.Int,
+    repliedText: Schema.optional(Schema.NullOr(Schema.String)),
     reply: Schema.NullOr(Schema.Struct({ messageId: Schema.Int })),
     text: Schema.String,
     timestamp: Schema.String,
   });
+
+  type DecodedObservation = typeof ObservationContent.Type;
 
   export interface WorkerOptions {
     readonly idleMs: number;
@@ -79,70 +76,101 @@ export namespace HindsightRetention {
       const processPending = Effect.fn("HindsightRetention.processPending")(function* processPending(
         namespaceId: string,
       ) {
-        const namespace = yield* database.query(async (client) => {
-          const [stored, observations] = await Promise.all([
-            client.memoryNamespace.findUniqueOrThrow({ where: { id: namespaceId } }),
-            client.memoryObservation.findMany({
-              where: { namespaceId },
+        const stored = yield* database.query(async (client) => {
+          const namespace = await client.memoryNamespace.findUniqueOrThrow({ where: { id: namespaceId } });
+
+          const pending = await client.memoryObservation.findMany({
+            where: {
+              id: { gt: namespace.retentionWatermark ?? 0n },
+              namespaceId,
+            },
+            orderBy: { id: "asc" },
+            select: { content: true, id: true },
+          });
+
+          return { namespace, pending };
+        });
+
+        if (stored.pending.length === 0) return null;
+
+        const sourceThrough = stored.pending.at(-1)!.id;
+
+        // Bucket by UTC day of the original message timestamp rather than Telegram messageId:
+        // in forum supergroups messageId is shared across all topics, so quiet topics would
+        // otherwise fragment into 1-message buckets whenever other topics are active.
+        const days = [
+          ...new Set(
+            stored.pending.map((row) =>
+              Schema.decodeUnknownSync(ObservationContent)(row.content).timestamp.slice(0, 10),
+            ),
+          ),
+        ].toSorted();
+
+        const dayObservations = yield* database.query(
+          async (client) =>
+            await client.memoryObservation.findMany({
+              where: {
+                namespaceId,
+                OR: days.map((day) => ({
+                  content: { path: ["timestamp"], string_starts_with: day },
+                })),
+              },
               orderBy: { id: "asc" },
             }),
-          ]);
-
-          return { ...stored, observations };
-        });
-
-        const pending = namespace.observations.filter(
-          (observation) => observation.id > (namespace.retentionWatermark ?? 0n),
         );
 
-        if (pending.length === 0) return null;
+        const messagesByDay = new Map<string, Map<number, DecodedObservation>>();
 
-        const sourceThrough = pending.at(-1)!.id;
-        const messagesById = new Map<number, typeof ObservationContent.Type>();
-
-        for (const observation of namespace.observations) {
+        for (const observation of dayObservations) {
           const content = Schema.decodeUnknownSync(ObservationContent)(observation.content);
-          messagesById.set(content.messageId, content);
+          const day = content.timestamp.slice(0, 10);
+          const byId = messagesByDay.get(day) ?? new Map<number, DecodedObservation>();
+          byId.set(content.messageId, content);
+          messagesByDay.set(day, byId);
         }
 
-        const messages = [...messagesById.values()]
-          .toSorted((left, right) => left.messageId - right.messageId)
-          .map((content) => ({
-            author: content.author,
-            content: content.text,
-            message_id: content.messageId,
-            reply: content.reply,
-            role: "user",
-            timestamp: content.timestamp,
-          }));
+        const items = days.flatMap((day): MemoryItemInput[] => {
+          const byId = messagesByDay.get(day);
 
-        const rendered = Prompt.canonicalEncode(messages);
+          if (byId === undefined) return [];
 
-        const item: MemoryItemInput = {
-          content: rendered,
-          context:
-            "Ordered Telegram conversation. Each user turn carries its exact author; assistant messages are omitted.",
-          document_id: "transcript",
-          metadata: {
-            memory_namespace_id: namespace.id,
-            render_version: RETENTION_RENDER_VERSION,
-            source_chat_id: namespace.chatId!.toString(),
-            source_thread_key: namespace.threadKey!.toString(),
-          },
-          timestamp: new Date(messages[0]!.timestamp),
-          update_mode: "replace",
-        };
+          const sorted = [...byId.values()].toSorted((left, right) => left.messageId - right.messageId);
+          const lines = sorted.flatMap((content) => renderLine(content, byId));
 
-        yield* hindsight.retain({
-          bankId: namespace.ownerKey,
-          items: [item],
-          operationId: Bun.randomUUIDv5(`${namespace.id}:${sourceThrough}:${RETENTION_RENDER_VERSION}`, "url"),
+          if (lines.length === 0) return [];
+
+          return [
+            {
+              content: lines.join("\n"),
+              context:
+                "Ordered Russian Telegram group conversation for one UTC day. Authors are formatted as Name (@username). Messages tagged [forwarded] were forwarded from elsewhere and are not the sender's own statements.",
+              document_id: `day-${day}`,
+              metadata: {
+                day,
+                memory_namespace_id: stored.namespace.id,
+                render_version: RETENTION_RENDER_VERSION,
+                source_chat_id: stored.namespace.chatId!.toString(),
+                source_thread_key: stored.namespace.threadKey!.toString(),
+              },
+              timestamp: new Date(sorted[0]!.timestamp),
+              update_mode: "replace",
+            },
+          ];
         });
+
+        if (items.length > 0) {
+          yield* hindsight.retain({
+            bankId: stored.namespace.ownerKey,
+            items,
+            operationId: Bun.randomUUIDv5(`${stored.namespace.id}:${sourceThrough}:${RETENTION_RENDER_VERSION}`, "url"),
+          });
+        }
+
         yield* database.query(
           async (client) =>
             await client.memoryNamespace.updateMany({
               where: {
-                id: namespace.id,
+                id: stored.namespace.id,
                 OR: [{ retentionWatermark: null }, { retentionWatermark: { lt: sourceThrough } }],
               },
               data: { retentionWatermark: sourceThrough },
@@ -150,10 +178,10 @@ export namespace HindsightRetention {
         );
         yield* Effect.logInfo("Hindsight conversation retention completed").pipe(
           Effect.annotateLogs({
-            bankId: namespace.ownerKey,
-            messages: messages.length,
+            bankId: stored.namespace.ownerKey,
+            buckets: items.length,
             namespaceId,
-            pendingObservations: pending.length,
+            pendingObservations: stored.pending.length,
           }),
         );
 
@@ -255,5 +283,43 @@ export namespace HindsightRetention {
         yield* Effect.forkScoped(retainReady.pipe(Effect.repeat(Schedule.spaced(WORKER_SCAN_INTERVAL))));
       }),
     );
+  }
+
+  function renderLine(content: DecodedObservation, byId: ReadonlyMap<number, DecodedObservation>): string[] {
+    const trimmed = content.text.trim();
+
+    if (trimmed === "" || BARE_URL.test(trimmed)) return [];
+
+    const handle = formatHandle(content.author);
+    const forwardTag = content.forwarded === true ? " [forwarded]" : "";
+    const replyTarget = content.reply === null ? undefined : byId.get(content.reply.messageId);
+
+    const replyTag = (() => {
+      if (replyTarget !== undefined) {
+        const snippet = (replyTarget.text.trim() || "[media]").replaceAll(/\s+/gu, " ").slice(0, REPLY_SNIPPET_CHARS);
+
+        return ` [reply to ${formatHandle(replyTarget.author)}: "${snippet}"]`;
+      }
+
+      if (content.repliedText != null && content.repliedText.trim() !== "") {
+        const snippet = content.repliedText.trim().replaceAll(/\s+/gu, " ").slice(0, REPLY_SNIPPET_CHARS);
+
+        return ` [reply: "${snippet}"]`;
+      }
+
+      return "";
+    })();
+
+    return [
+      `[${content.timestamp.slice(0, 16)}] ${handle}${forwardTag}${replyTag}: ${trimmed.replaceAll(/\s+/gu, " ")}`,
+    ];
+  }
+
+  function formatHandle(author: DecodedObservation["author"]): string {
+    if (author.username !== null && author.username !== "") return `${author.firstName} (@${author.username})`;
+
+    return author.lastName !== null && author.lastName !== ""
+      ? `${author.firstName} ${author.lastName}`
+      : author.firstName;
   }
 }

@@ -14,6 +14,7 @@ services:
 
   postgresql:
     image: supabase/postgres:17.6.1.165
+    shm_size: 512m
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
@@ -123,17 +124,15 @@ services:
       HINDSIGHT_API_RECALL_MAX_QUERY_TOKENS: ${HINDSIGHT_RECALL_MAX_QUERY_TOKENS:-800}
       HINDSIGHT_API_RETAIN_CHUNK_SIZE: "3000"
       HINDSIGHT_API_RETAIN_STRUCTURED_CHUNK_SIZE: "3000"
-      HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS: "16384"
-      HINDSIGHT_API_RETAIN_LLM_REASONING_EFFORT: medium
-      HINDSIGHT_API_CONSOLIDATION_MAX_COMPLETION_TOKENS: "8192"
-      HINDSIGHT_API_MENTAL_MODEL_REFRESH_CONCURRENCY: "3"
+      HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS: "8192"
+      HINDSIGHT_API_RETAIN_LLM_REASONING_EFFORT: low
       HINDSIGHT_API_TENANT_EXTENSION: hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
       HINDSIGHT_API_TENANT_API_KEY: ${HINDSIGHT_API_KEY:?HINDSIGHT_API_KEY is required}
       HINDSIGHT_API_LLM_PROVIDER: litellm
       HINDSIGHT_API_LLM_BASE_URL: https://openrouter.ai/api/v1
       HINDSIGHT_API_LLM_API_KEY: ${OPENROUTER_API_KEY:?OPENROUTER_API_KEY is required}
-      HINDSIGHT_API_LLM_MODEL: openai/gpt-oss-120b
-      HINDSIGHT_API_LLM_EXTRA_BODY: '{"provider":{"only":["groq","cerebras/fp16"],"order":["groq","cerebras/fp16"],"sort":"price","allow_fallbacks":true,"data_collection":"deny","zdr":true,"require_parameters":false}}'
+      HINDSIGHT_API_LLM_MODEL: z-ai/glm-5.3-flash
+      HINDSIGHT_API_LLM_EXTRA_BODY: '{"provider":{"only":["wafer/us","pareto-inference/nvfp4","particle-ai/nvfp4","together","friendli/zdr"],"order":["wafer/us","pareto-inference/nvfp4","particle-ai/nvfp4","together","friendli/zdr"],"sort":"price","allow_fallbacks":true,"data_collection":"deny","zdr":true,"require_parameters":true}}'
       HINDSIGHT_API_LLM_MAX_CONCURRENT: "8"
       HINDSIGHT_API_LLM_MAX_RETRIES: "1"
       HINDSIGHT_API_LLM_INITIAL_BACKOFF: "1"
@@ -141,9 +140,7 @@ services:
       HINDSIGHT_API_LLM_TIMEOUT: "90"
       HINDSIGHT_API_LLM_STRICT_SCHEMA_RETAIN: "true"
       HINDSIGHT_API_LLM_STRUCTURED_OUTPUT_FORCED_TOOL: "false"
-      HINDSIGHT_API_LLM_TEMPERATURE_RETAIN: "0.6"
-      HINDSIGHT_API_LLM_TEMPERATURE_REFLECT: "0.1"
-      HINDSIGHT_API_LLM_TEMPERATURE_CONSOLIDATION: "0"
+      HINDSIGHT_API_LLM_TEMPERATURE_RETAIN: "0.1"
       HINDSIGHT_API_EMBEDDINGS_PROVIDER: openai
       HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL: ${CLASSIFICATION_URL:-http://classification:8000}/v1/openai
       HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY: ${CLASSIFICATION_API_TOKEN:?CLASSIFICATION_API_TOKEN is required}
@@ -155,7 +152,7 @@ services:
       HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER: typesafe
       HINDSIGHT_API_RECALL_DECISION_MODEL_BASE_URL: https://openrouter.ai/api
       HINDSIGHT_API_RECALL_DECISION_MODEL_API_KEY: ${OPENROUTER_API_KEY:?OPENROUTER_API_KEY is required}
-      HINDSIGHT_API_RECALL_DECISION_MODEL_MODEL: liquid/d1.2-ultra
+      HINDSIGHT_API_RECALL_DECISION_MODEL_MODEL: liquid/d1.3-ultra
       HINDSIGHT_API_RERANKER_MAX_CANDIDATES: "100"
       HINDSIGHT_API_RERANKER_MAX_TOKENS_PER_CANDIDATE: "1024"
     depends_on:

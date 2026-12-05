@@ -2,21 +2,30 @@ import { expect, test } from "bun:test";
 import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 import { RecallQuery } from "@/memory/recall-query";
 
-test("keeps the complete FIFO recall query when it fits", () => {
+// Our product must query Hindsight only from addressed messages when a batch contains them,
+// because ambient CONTEXT MESSAGEs from other members pull unrelated facts into large group chats.
+test("test_recall_query_focuses_on_addressed_messages_with_handles_when_mixed_with_context", () => {
   expect(
     RecallQuery.build({
       inputs: [
-        { addressed: false, repliedText: null, senderFirstName: "Alice", text: "Earlier context" },
+        {
+          addressed: false,
+          repliedText: null,
+          senderFirstName: "Alice",
+          senderUsername: "alice",
+          text: "Unrelated chatter",
+        },
         {
           addressed: true,
           repliedText: "Original question",
           senderFirstName: "Боб",
+          senderUsername: "bob_tg",
           text: "Привет 🪶🌿 <|endoftext|>",
         },
       ],
       maxTokens: 800,
     }),
-  ).toBe("Alice: Earlier context\nБоб: Привет 🪶🌿 <|endoftext|>\nReplied to: Original question");
+  ).toBe("Боб (@bob_tg): Привет 🪶🌿 <|endoftext|>\nReplied to: Original question");
 });
 
 test("keeps the fallback within the smallest configurable cap", () => {
@@ -25,20 +34,35 @@ test("keeps the fallback within the smallest configurable cap", () => {
 
 test("bounds oversized recall queries while preserving prioritized context in FIFO order", () => {
   const inputs = [
-    { addressed: false, repliedText: null, senderFirstName: "Old", text: "obsolete ".repeat(700) },
-    { addressed: true, repliedText: "quoted ".repeat(700), senderFirstName: "Alice", text: "addressed 中文 🪶🌿" },
-    { addressed: false, repliedText: null, senderFirstName: "Recent", text: "surrounding context" },
+    {
+      addressed: false,
+      repliedText: null,
+      senderFirstName: "Old",
+      senderUsername: null,
+      text: "obsolete ".repeat(700),
+    },
+    {
+      addressed: false,
+      repliedText: "quoted ".repeat(700),
+      senderFirstName: "Alice",
+      senderUsername: null,
+      text: "middle 中文 🪶🌿",
+    },
+    {
+      addressed: false,
+      repliedText: null,
+      senderFirstName: "Recent",
+      senderUsername: null,
+      text: "surrounding context",
+    },
   ];
 
   const query = RecallQuery.build({ inputs, maxTokens: 800 });
 
   expect(countTokens(query, { disallowedSpecial: new Set<string>() })).toBeLessThanOrEqual(800);
-  expect(query).toContain("Old: obsolete");
   expect(query).toContain("Recent: surrounding context");
-  expect(query.indexOf("Old:")).toBeLessThan(query.indexOf("Alice:"));
+  expect(query).toContain("Alice: middle 中文 🪶🌿");
   expect(query.indexOf("Alice:")).toBeLessThan(query.indexOf("Recent:"));
-  expect(query).toContain("Alice: addressed 中文 🪶🌿");
-  expect(query).toContain("Replied to:");
   expect(query).toContain(" … ");
   expect(RecallQuery.build({ inputs, maxTokens: 800 })).toBe(query);
 });
@@ -50,6 +74,7 @@ test("honors the configured cap while keeping addressed text before quoted conte
         addressed: true,
         repliedText: `quoted ${"details ".repeat(900)}`,
         senderFirstName: "Alice",
+        senderUsername: null,
         text: `addressed ${"details ".repeat(900)}`,
       },
     ],

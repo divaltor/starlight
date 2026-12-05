@@ -31,8 +31,8 @@ import { Database } from "@/services/database";
  * It is skipped when nothing was ever retained (no namespace or watermark).
  */
 export namespace Memory {
-  const MAX_CONTEXT_MEMORY_CHARS = 3200;
-  const RECALL_MAX_TOKENS = 800;
+  const MAX_CONTEXT_MEMORY_CHARS = 1800;
+  const RECALL_MAX_TOKENS = 400;
 
   export interface RecallInput {
     readonly key: ConversationKey.Db;
@@ -153,7 +153,9 @@ export namespace Memory {
                           lastName: payload.senderLastName ?? null,
                           username: payload.senderUsername,
                         },
+                        forwarded: payload.forwardOrigin !== null,
                         messageId: payload.messageId,
+                        repliedText: payload.repliedText === null ? null : payload.repliedText.slice(0, 160),
                         reply: payload.replyToMessageId === null ? null : { messageId: payload.replyToMessageId },
                         text: payload.text,
                         timestamp: new Date(payload.date * 1000).toISOString(),

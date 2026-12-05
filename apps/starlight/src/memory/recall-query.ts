@@ -4,7 +4,7 @@ import type { InputPayload } from "@/conversation/run-artifacts";
 export namespace RecallQuery {
   const ENCODE_OPTIONS = { disallowedSpecial: new Set<string>() };
 
-  type Input = Pick<InputPayload, "addressed" | "repliedText" | "senderFirstName" | "text">;
+  type Input = Pick<InputPayload, "addressed" | "repliedText" | "senderFirstName" | "senderUsername" | "text">;
 
   interface Segment {
     readonly addressed: boolean;
@@ -15,30 +15,40 @@ export namespace RecallQuery {
   }
 
   export function build(options: { readonly inputs: readonly Input[]; readonly maxTokens: number }) {
+    // In multi-member group chats, querying on ambient CONTEXT MESSAGEs pulls
+    // unrelated members' facts into the reply. Restrict recall to addressed turns
+    // whenever any exist in the batch.
+    const addressedInputs = options.inputs.filter((input) => input.addressed);
+    const activeInputs = addressedInputs.length > 0 ? addressedInputs : options.inputs;
+
     // Hindsight counts o200k_base tokens against the same cap we configure, and
     // since 0.10.3 truncates rather than rejecting. Spending the budget here keeps
-    // which segments survive under our control. Keep normal batches byte-for-byte
-    // unchanged; only overflow invokes the relevance policy below.
-    const segments = options.inputs.flatMap((input, inputOrdinal): Segment[] => [
-      {
-        addressed: input.addressed,
-        body: input.text,
-        inputOrdinal,
-        kindOrdinal: 0,
-        label: `${input.senderFirstName}: `,
-      },
-      ...(input.repliedText === null
-        ? []
-        : [
-            {
-              addressed: input.addressed,
-              body: input.repliedText,
-              inputOrdinal,
-              kindOrdinal: 1,
-              label: "Replied to: ",
-            },
-          ]),
-    ]);
+    // which segments survive under our control.
+    const segments = activeInputs.flatMap((input, inputOrdinal): Segment[] => {
+      const speaker =
+        input.senderUsername === null ? input.senderFirstName : `${input.senderFirstName} (@${input.senderUsername})`;
+
+      return [
+        {
+          addressed: input.addressed,
+          body: input.text,
+          inputOrdinal,
+          kindOrdinal: 0,
+          label: `${speaker}: `,
+        },
+        ...(input.repliedText === null
+          ? []
+          : [
+              {
+                addressed: input.addressed,
+                body: input.repliedText,
+                inputOrdinal,
+                kindOrdinal: 1,
+                label: "Replied to: ",
+              },
+            ]),
+      ];
+    });
 
     // The one-token fallback keeps every validated positive cap representable, including
     // empty or pathological batches where no labeled segment can fit.

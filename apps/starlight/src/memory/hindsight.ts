@@ -19,7 +19,15 @@ export namespace Hindsight {
   const OPERATION_POLL_INTERVAL_MS = 2000;
   const OPERATION_TIMEOUT_MS = 600_000;
   const REQUEST_TIMEOUT_MS = 60_000;
-  const RETAIN_MISSION = `Each document is either an ordered sequence of human-authored Telegram conversation turns or an explicitly labeled legacy cumulative memory derived from those turns. Extract only durable facts explicitly supported by the document. Resolve first-person language to the named author and preserve exact attribution. Mentioned, quoted, and replied-to people are not the author. Keep durable identity, preferences, work and skills, decisions, commitments, corrections, recurring topics, unresolved situations, blockers, and concrete next steps. Never invent assistant or bot behavior. Omit greetings, one-off banter, weak personality inferences, unsupported sensitive traits, and resolved or outdated state.`;
+
+  const RETAIN_MISSION = `Extract durable, factual memories from a multi-member Russian Telegram group chat.
+1. Write all extracted facts in Russian (keeping technical terms and brand names as written).
+2. Always identify chat members by their canonical handle \`Name (@username)\` from the transcript. Never create separate entities for transliterated variants (e.g. Vlad vs Влад) and never create generic entities such as "user", "author", or "participant".
+3. Never extract trivial metadata facts such as "X is a participant/human/non-bot user in the chat", "X shared a link", or bare URL posts.
+4. Messages tagged [forwarded], forwarded news or channel alerts ("BREAKING:", "❗Source:", "⚡️", "🔥", "#alert"), quotes, and copypasta are not the sender's personal life or opinion. Extract only what a member personally states about themselves, their real preferences, work, skills, possessions, plans, commitments, or concrete decisions.
+5. Resolve first-person language to the named author and preserve exact attribution. Mentioned, quoted, and replied-to people are not the author. Never invent assistant or bot behavior.
+6. Ignore greetings, jokes, sarcasm, hyperbolic insults, political rants, one-off banter, weak personality inferences, unsupported sensitive traits, and resolved or outdated state. If a window has no durable facts, extract nothing.
+7. Include only concrete named entities (chat members by canonical handle, real companies, products, places), never common nouns, numbers, or dates.`;
 
   export interface Options {
     readonly apiKey: string;
