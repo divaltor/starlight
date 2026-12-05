@@ -8,7 +8,7 @@ test.each([
   { requested: "4", ids: ["1", "2", "3", "4"], hasMore: false },
   { requested: "1", ids: ["1"], hasMore: false },
 ])("returns up to four ancestors oldest-first for post $requested", async ({ requested, ids, hasMore }) => {
-  const tools = await Effect.runPromise(
+  const twitter = await Effect.runPromise(
     Twitter.Service.pipe(
       Effect.provide(Twitter.layer),
       Effect.provide(
@@ -39,10 +39,7 @@ test.each([
     ),
   );
 
-  const result: unknown = await tools.tools.read_twitter.execute!(
-    { url: `https://x.com/author/status/${requested}?s=20` },
-    { toolCallId: "twitter", messages: [], context: null },
-  );
+  const result = await Effect.runPromise(twitter.read(`https://x.com/author/status/${requested}?s=20`));
 
   expect(result).toEqual({
     posts: ids.map((id) => ({

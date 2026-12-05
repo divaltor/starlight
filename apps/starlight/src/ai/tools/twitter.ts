@@ -1,20 +1,12 @@
-import { tool } from "ai";
-import type { Tool } from "ai";
 import { Context, Effect, Layer, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { z } from "zod";
 
 export namespace Twitter {
-  export const profileId = "twitter-fx-v1";
   const MAX_POSTS = 4;
   const FETCH_TIMEOUT_MS = 5000;
 
-  const postUrl = z
-    .url()
-    .regex(
-      /^https?:\/\/(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com)\/(?:\w+|i\/web)\/status\/\d+(?:[/?#].*)?$/iu,
-      "Expected an X/Twitter post URL",
-    );
+  export const urlPattern =
+    /^https?:\/\/(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com)\/(?:\w+|i\/web)\/status\/\d+(?:[/?#].*)?$/iu;
 
   const postSchema = Schema.Struct({
     id: Schema.String,
@@ -45,6 +37,11 @@ export namespace Twitter {
     tweet: Schema.optional(Schema.NullOr(tweetSchema)),
   });
 
+  export interface Thread {
+    readonly hasMore: boolean;
+    readonly posts: readonly (typeof tweetSchema.Type)[];
+  }
+
   export class TwitterError extends Schema.TaggedError<TwitterError>()("TwitterError", {
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
@@ -55,7 +52,7 @@ export namespace Twitter {
   }
 
   export interface Interface {
-    readonly tools: { readonly read_twitter: Tool<{ url: string }> };
+    readonly read: (url: string) => Effect.Effect<Thread, TwitterError>;
   }
 
   export class Service extends Context.Service<Service, Interface>()("starlight/Twitter") {}
@@ -64,8 +61,6 @@ export namespace Twitter {
     Service,
     Effect.gen(function* layer() {
       const client = yield* HttpClient.HttpClient;
-      // The layer's context carries the app tracer and loggers; bare `Effect.runPromise` would drop both.
-      const run = Effect.runPromiseWith(yield* Effect.context());
 
       const fetchPost = Effect.fn("Twitter.fetchPost")(function* fetchPost(id: string) {
         const data = yield* client.get(`https://api.fxtwitter.com/status/${encodeURIComponent(id)}`).pipe(
@@ -86,7 +81,7 @@ export namespace Twitter {
       const readChain = Effect.fn("Twitter.readChain")(function* readChain(
         id: string,
         remaining: number,
-      ): Effect.fn.Return<{ posts: (typeof tweetSchema.Type)[]; hasMore: boolean }, TwitterError> {
+      ): Effect.fn.Return<Thread, TwitterError> {
         const post = yield* fetchPost(id);
 
         if (post.replying_to_status == null || post.replying_to_status === "" || remaining === 1) {
@@ -99,17 +94,15 @@ export namespace Twitter {
       });
 
       return Service.of({
-        tools: {
-          read_twitter: tool({
-            description:
-              "Read an X/Twitter post via FxTwitter, including up to three parent posts (four total), oldest first. Includes quoted-post text, media URLs, and article previews when available; media URLs are not visual analysis and article previews are not full articles. Use this instead of web_fetch_exa for Twitter/X post URLs. hasMore means earlier ancestors were omitted. This does not fetch replies below the post.",
-            inputSchema: z.object({ url: postUrl }),
-            execute: async (input, options) =>
-              await run(readChain(/\/status\/(?<id>\d+)/iu.exec(new URL(input.url).pathname)!.groups!.id!, MAX_POSTS), {
-                signal: options.abortSignal,
-              }),
-          }),
-        },
+        read: Effect.fn("Twitter.read")(function* read(url: string) {
+          const id = /\/status\/(?<id>\d+)/iu.exec(new URL(url).pathname)?.groups?.id;
+
+          if (id === undefined || id === "") {
+            return yield* new TwitterError({ message: "Expected an X/Twitter post URL" });
+          }
+
+          return yield* readChain(id, MAX_POSTS);
+        }),
       });
     }),
   );

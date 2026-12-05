@@ -45,7 +45,7 @@ test.each([
     { error: null, status: "delivered", telegramMessageId: null },
     { error: null, status: "delivered", telegramMessageId: 104 },
   ]);
-  expect(run.lane?.recentReplies).toEqual(["first", "second"]);
+  expect(run.lane?.recent.map((item) => item.text)).toEqual(["first", "second"]);
 });
 
 test("test_delivery_stops_after_four_known_failures_and_skips_the_segment", async () => {

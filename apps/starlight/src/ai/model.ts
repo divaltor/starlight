@@ -30,7 +30,6 @@ export namespace Model {
     "Return the complete final response in the required structured format. You must call this tool exactly once after completing any necessary research.";
 
   const INVOCATION_FAILED_MESSAGE = "Model invocation failed";
-  const CACHE_BREAKPOINT_OPTIONS = { openrouter: { cacheControl: { type: "ephemeral" as const } } };
 
   const errorFields = {
     cause: Schema.optional(Schema.Defect()),
@@ -62,8 +61,6 @@ export namespace Model {
   }
 
   export interface GenerateInput<OUTPUT> {
-    readonly cacheBase?: string;
-    readonly cachePrefixMessageCount?: number;
     readonly instructions: string;
     readonly maxOutputTokens?: number;
     readonly maxToolOutputBytes: number;
@@ -72,8 +69,6 @@ export namespace Model {
     readonly outputSchema: ZodType<OUTPUT>;
     // Private chats keep cost/usage telemetry but never export input/output content.
     readonly private?: boolean;
-    // Rides on OpenRouter's body verbatim as prompt_cache_key for upstream cache routing.
-    readonly promptCacheKey?: string;
     readonly sessionId: string;
     readonly telemetryFunctionId?: string;
     readonly telemetryTraceName?: string;
@@ -176,7 +171,7 @@ export namespace Model {
                 provider.profile.limits.maximumOutputTokens,
               ),
               maxRetries: 0,
-              messages: prepareMessages(input.cacheBase, input.cachePrefixMessageCount ?? 0, input.messages),
+              messages: prepareMessages(input.messages),
               model: provider.model,
               onStepEnd: (step) => {
                 completedSteps.push(step);
@@ -195,10 +190,6 @@ export namespace Model {
                 output: Output.object({ schema: input.outputSchema }),
               }),
               prepareStep: (step) => limitToolCalls(step.steps, input.maxToolCalls, outputProtocol),
-              providerOptions:
-                input.promptCacheKey !== undefined && input.promptCacheKey !== ""
-                  ? { openrouter: { prompt_cache_key: input.promptCacheKey } }
-                  : undefined,
               runtimeContext: {
                 "langfuse.session.id": input.sessionId,
                 ...(input.private !== true &&
@@ -372,20 +363,10 @@ export namespace Model {
     return layer.pipe(Layer.provide(ModelProvider.defaultLayer(apiKey, profile)));
   }
 
-  function prepareMessages(
-    cacheBase: string | undefined,
-    cachePrefixMessageCount: number,
-    messages: readonly Message[],
-  ): ModelMessage[] {
-    const conversation: ModelMessage[] = messages.map((message, index) => {
-      const breakpoint = index === cachePrefixMessageCount - 1;
-
+  function prepareMessages(messages: readonly Message[]): ModelMessage[] {
+    return messages.map((message) => {
       if (message.role === "assistant" || message.media === undefined || message.media.length === 0) {
-        return {
-          content: message.text,
-          providerOptions: breakpoint ? CACHE_BREAKPOINT_OPTIONS : undefined,
-          role: message.role,
-        };
+        return { content: message.text, role: message.role };
       }
 
       const content = [
@@ -410,19 +391,8 @@ export namespace Model {
         ),
       ];
 
-      return { content, providerOptions: breakpoint ? CACHE_BREAKPOINT_OPTIONS : undefined, role: message.role };
+      return { content, role: message.role };
     });
-
-    if (cacheBase === undefined || cacheBase === "") return conversation;
-
-    // OpenRouter's Vertex route does not provide reliable implicit caching for Gemini.
-    // Advance one explicit breakpoint through the stable transcript instead.
-    const base: ModelMessage =
-      cachePrefixMessageCount === 0
-        ? { content: cacheBase, providerOptions: CACHE_BREAKPOINT_OPTIONS, role: "user" }
-        : { content: cacheBase, role: "user" };
-
-    return [base, ...conversation];
   }
 
   function boundTools(tools: ToolSet, maximumBytes: number): ToolSet {

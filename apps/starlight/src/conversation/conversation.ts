@@ -10,7 +10,6 @@ import { ChatTools } from "@/ai/chat-tools";
 import { Model } from "@/ai/model";
 import { ModelProfile } from "@/ai/model-profile";
 import { OpenRouter } from "@/ai/openrouter";
-import { ReplyMotifs } from "@/ai/reply-motifs";
 import { Checkpoint } from "@/context/checkpoint";
 import { TelegramDelivery } from "@/conversation/delivery";
 import { Dispatch } from "@/conversation/dispatch";
@@ -98,7 +97,6 @@ export namespace Conversation {
       const memory = yield* Memory.Service;
       const model = yield* Model.Service;
       const options = yield* OptionsService;
-      const replyMotifs = yield* ReplyMotifs.Service;
       const run = Effect.runPromiseWith(yield* Effect.context());
       const profile = ModelProfile.selected;
       const timing = { maxWaitMs: options.maxWaitMs, quietMs: options.quietMs };
@@ -107,8 +105,6 @@ export namespace Conversation {
         model: { modelId: profile.model, provider: OpenRouter.providerId },
         thinkingLevel: "low",
       } as const;
-
-      const research = yield* chatTools.resolve(chatTools.availableProfile).pipe(Effect.orDie);
 
       const log: Lane.Deps["log"] = (level, message, fields) => {
         const effect = { error: Effect.logError, info: Effect.logInfo, warn: Effect.logWarning }[level](message);
@@ -163,18 +159,6 @@ export namespace Conversation {
         record: async (key, batch) => {
           await run(memory.record(ConversationKey.toDb(key), batch));
         },
-        tagMotifs: async (input) =>
-          await run(
-            replyMotifs.tag(input).pipe(
-              // The note is an optional nudge; a missed tag only leaves that reply unnamed.
-              Effect.catch((error) =>
-                Effect.logWarning("Reply motif tagging failed").pipe(
-                  Effect.annotateLogs({ errorTag: error._tag }),
-                  Effect.as(null),
-                ),
-              ),
-            ),
-          ),
         timing,
         typing: async (key) => {
           await run(delivery.indicateTyping({ chatId: key.chatId, threadKey: key.threadKey }).pipe(Effect.ignore));
@@ -194,7 +178,7 @@ export namespace Conversation {
 
             return loaded.filter(Predicate.isNotNull);
           },
-          research: research.tools,
+          research: chatTools.tools,
           summarize: async (input) => {
             const generated = await run(
               model.generate({
@@ -348,28 +332,6 @@ export namespace Conversation {
                       username: input.payload.senderUsername,
                     },
                   });
-
-            const rawMessage = {
-              caption: input.payload.media.length > 0 ? input.payload.text : null,
-              chatId: BigInt(input.key.chatId),
-              date: new Date(input.payload.date * 1000),
-              editDate: input.payload.editDate === null ? null : new Date(input.payload.editDate * 1000),
-              forwardOrigin: input.payload.forwardOrigin,
-              fromFirstName: input.payload.senderFirstName,
-              fromId: input.payload.senderId === null ? null : BigInt(input.payload.senderId),
-              fromUsername: input.payload.senderUsername,
-              messageId: input.payload.messageId,
-              messageThreadId: input.key.threadKey === 0 ? null : input.key.threadKey,
-              rawData: input.payload,
-              replyToMessageId: input.payload.replyToMessageId,
-              text: input.payload.media.length > 0 ? null : input.payload.text,
-            };
-
-            await transaction.message.upsert({
-              where: { messageId_chatId: { chatId: BigInt(input.key.chatId), messageId: input.payload.messageId } },
-              create: rawMessage,
-              update: rawMessage,
-            });
 
             return sender?.id ?? null;
           })

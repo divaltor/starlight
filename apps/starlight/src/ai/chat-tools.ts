@@ -1,25 +1,16 @@
+import { tool } from "ai";
 import type { ToolSet } from "ai";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer } from "effect";
+import { z } from "zod";
 import { Exa } from "@/ai/tools/exa";
 import { Twitter } from "@/ai/tools/twitter";
 import { Youtube } from "@/ai/tools/youtube";
 
 export namespace ChatTools {
-  export type Profile = readonly string[];
-
-  export interface Resolved {
-    readonly profile: Profile;
-    readonly tools: ToolSet;
-  }
-
-  export class ProfileUnavailable extends Schema.TaggedError<ProfileUnavailable>()("ProfileUnavailable", {
-    message: Schema.String,
-    retryable: Schema.Boolean,
-  }) {}
+  const bcp47 = z.string().regex(/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/u, "Expected a BCP 47 language code");
 
   export interface Interface {
-    readonly availableProfile: Profile;
-    readonly resolve: (profile: Profile) => Effect.Effect<Resolved, ProfileUnavailable>;
+    readonly tools: ToolSet;
   }
 
   export class Service extends Context.Service<Service, Interface>()("starlight/ChatTools") {}
@@ -30,51 +21,44 @@ export namespace ChatTools {
       const exa = yield* Exa.Service;
       const twitter = yield* Twitter.Service;
       const youtube = yield* Youtube.Service;
+      // The layer's context carries the app tracer and loggers; bare `Effect.runPromise` would drop both.
+      const run = Effect.runPromiseWith(yield* Effect.context());
 
-      const sources = [
-        { id: Exa.profileId, tools: exa.tools },
-        { id: Twitter.profileId, tools: twitter.tools },
-        { id: Youtube.profileId, tools: youtube.tools },
-      ];
+      const tools = {
+        read_url: tool({
+          description:
+            "Read a URL: fetches a web page, an X/Twitter post thread (up to 4 ancestors oldest-first; hasMore means earlier posts were omitted; no replies below), or a public YouTube video transcript (timestamped captions with title/author; optional BCP 47 lang; truncated:true means tail cut). If a YouTube transcript fails, report that it could not be retrieved instead of falling back to web_search.",
+          inputSchema: z.object({
+            lang: bcp47.optional(),
+            maxCharacters: z.number().int().positive().max(6000).optional(),
+            url: z.url(),
+          }),
+          execute: async (input, options) => {
+            if (Twitter.urlPattern.test(input.url)) {
+              return await run(twitter.read(input.url), { signal: options.abortSignal });
+            }
 
-      const ids = sources.map((source) => source.id);
+            if (Youtube.urlPattern.test(input.url)) {
+              return await run(youtube.read({ lang: input.lang, signal: options.abortSignal, url: input.url }), {
+                signal: options.abortSignal,
+              });
+            }
 
-      if (new Set(ids).size !== ids.length) {
-        return yield* Effect.die(new Error("Chat tool source profile IDs must be unique"));
-      }
-
-      const names = sources.flatMap((source) => Object.keys(source.tools));
-
-      if (new Set(names).size !== names.length) {
-        return yield* Effect.die(new Error("Chat tool names must be unique"));
-      }
-
-      const byId = new Map(sources.map((source) => [source.id, source]));
-      const availableProfile = ids.toSorted();
-
-      return Service.of({
-        availableProfile,
-        resolve: Effect.fn("ChatTools.resolve")(function* resolve(profile) {
-          const requested = [...new Set(profile)].toSorted();
-
-          if (requested.length !== profile.length || requested.some((id, index) => id !== profile[index])) {
-            return yield* new ProfileUnavailable({ message: "Chat tool profile is invalid", retryable: false });
-          }
-
-          const selected = requested.map((id) => byId.get(id));
-
-          if (selected.some((source) => source === undefined)) {
-            return yield* new ProfileUnavailable({ message: "Chat tool profile is unavailable", retryable: true });
-          }
-
-          const available = selected.filter((source): source is (typeof sources)[number] => source !== undefined);
-
-          return {
-            profile: requested,
-            tools: Object.fromEntries(available.flatMap((source) => Object.entries(source.tools))),
-          };
+            return await exa.fetch({ maxCharacters: input.maxCharacters, url: input.url }, options.abortSignal);
+          },
         }),
-      });
+        web_search: tool({
+          description:
+            "Search the web for current, niche, ambiguous, or uncertain factual information. Never use this to inspect, identify, or summarize a specific YouTube video, including as a fallback when read_url fails.",
+          inputSchema: z.object({
+            numResults: z.number().int().positive().max(5).default(3),
+            query: Exa.searchQuery,
+          }),
+          execute: async (input, options) => await exa.search(input, options.abortSignal),
+        }),
+      } satisfies ToolSet;
+
+      return Service.of({ tools });
     }),
   );
 }

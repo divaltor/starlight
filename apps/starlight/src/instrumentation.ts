@@ -31,9 +31,15 @@ let logProvider: LoggerProvider | undefined;
 let shutdownPromise: Promise<void> | undefined;
 const INSTRUMENTATION_NAME = "starlight-bot";
 const PI_MODEL_REQUEST_SPAN = "pi.ai.request";
+const PI_PHASE_SPAN = "pi.durable.phase";
 
 // Set by Starlight on a phase span and copied onto the spans Pi starts under it.
-const INHERITED_ATTRIBUTES = new Set(["langfuse.session.id", "langfuse.user.id", "starlight.private"]);
+const INHERITED_ATTRIBUTES = new Set([
+  "langfuse.session.id",
+  "langfuse.trace.name",
+  "langfuse.user.id",
+  "starlight.private",
+]);
 
 // Pi hands back its own span handles as parents, link targets and exemplar contexts.
 const otelContexts = new WeakMap<TelemetryContext, Context>();
@@ -206,13 +212,21 @@ export function createPiTelemetry(): TelemetryContext {
     callback: (span: TelemetrySpan) => T | Promise<T>,
   ): Promise<T> {
     const isModelRequest = options.name === PI_MODEL_REQUEST_SPAN;
+
+    const isGenerationPhase =
+      options.name === PI_PHASE_SPAN &&
+      options.attributes?.["task.name"] === "pi.generation" &&
+      options.attributes?.phase === "request";
+
     const inherited = { ...traceAttributes.get(parent) };
     const startAttributes = { ...inherited, ...options.attributes };
 
     const otelSpan = tracer.startSpan(
-      options.name,
+      isGenerationPhase ? "pi.generation" : options.name,
       {
-        attributes: isModelRequest ? toLangfuseGeneration(startAttributes) : startAttributes,
+        attributes: isModelRequest
+          ? toLangfuseGeneration(startAttributes)
+          : toLangfusePhase(startAttributes, isGenerationPhase),
         links: options.links?.flatMap(toOtelLink),
       },
       parent,
@@ -232,6 +246,10 @@ export function createPiTelemetry(): TelemetryContext {
         otelSpan.addLinks(toOtelLink(link));
       },
       addEvent: (name, attributes) => {
+        if (isModelRequest && name === "pi.ai.first_chunk") {
+          otelSpan.setAttribute('langfuse.observation.completion_start_time', new Date().toISOString());
+        }
+
         otelSpan.addEvent(name, attributes);
       },
       setAttributes: (attributes) => {
@@ -310,6 +328,17 @@ function toLangfuseGeneration(attributes: SpanAttributes): SpanAttributes {
       }),
     }),
     ...(attributes["cost.total"] !== undefined && { "gen_ai.usage.cost": attributes["cost.total"] }),
+  };
+}
+
+// Exporting pi.generation's request phase gives pi.ai.request and its spawned tools a real parent in Langfuse.
+function toLangfusePhase(attributes: SpanAttributes, isGenerationPhase: boolean): SpanAttributes {
+  if (!isGenerationPhase) return attributes;
+
+  return {
+    ...attributes,
+    "gen_ai.operation.name": "invoke_agent",
+    "langfuse.observation.type": "agent",
   };
 }
 

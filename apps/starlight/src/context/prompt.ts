@@ -1,7 +1,6 @@
 import type { MemoryNamespaceKind } from "@starlight/utils/generated/prisma/client";
 import { CanonicalJson } from "@/context/canonical-json";
 import type { Media } from "@/media/media";
-import { Morph, Tokens } from "@/morphology";
 
 export namespace Prompt {
   export const canonicalEncode = CanonicalJson.encode;
@@ -31,6 +30,7 @@ export namespace Prompt {
     readonly replyToMessageId: number | null;
     readonly repliedMedia: readonly Media.Reference[];
     readonly senderFirstName: string;
+    readonly senderUsername?: string | null;
     readonly text: string;
   }
 
@@ -76,81 +76,11 @@ export namespace Prompt {
     const mediaBlock = media ? `\nMEDIA:\n${media}` : "";
     const label = payload.addressed ? "LIVE MESSAGE" : "CONTEXT MESSAGE";
 
-    return `${forwardOrigin}${reply}${repliedMediaBlock}${label} #${payload.messageId} from ${
-      payload.senderFirstName
-    }: ${payload.text}${mediaBlock}`;
-  }
+    const speaker =
+      payload.senderUsername != null && payload.senderUsername !== ""
+        ? `${payload.senderFirstName} (@${payload.senderUsername})`
+        : payload.senderFirstName;
 
-  const MAX_NAMED_MOTIFS = 3;
-
-  // Her own replies re-enter context verbatim, so a detail she once teased someone with
-  // (their car, a sweater, a loss) becomes the next reply's go-to jab. Naming the recent ones
-  // on the live tail stops that without touching the cached prefix. Inflected forms of one
-  // word count once, by dictionary form, and anything the live batch itself raises stays allowed.
-  export function renderMotifGuidance(motifs: readonly string[], liveText: string): string | null {
-    const live = new Set(
-      Tokens(liveText.toLowerCase().replaceAll("ё", "е"))
-        .done([Tokens.WORD, Tokens.NUMBER])
-        .map((token) => Morph(token.toString())[0]?.normalize().word ?? token.toString()),
-    );
-
-    const named = [
-      ...Map.groupBy(motifs, (motif) =>
-        motif
-          .split(" ")
-          .map((part) => Morph(part)[0]?.normalize().word ?? part)
-          .join(" "),
-      ),
-    ]
-      .filter((entry) => !entry[0].split(" ").some((part) => live.has(part)))
-      .toSorted((left, right) => right[1].length - left[1].length)
-      .slice(0, MAX_NAMED_MOTIFS)
-      .map((entry) => `«${entry[1][0]}»`);
-
-    if (named.length === 0) return null;
-
-    return `${requestMetadataHeader}\nYour recent replies keep bringing up ${named.join(
-      ", ",
-    )}. Leave them out unless the LIVE MESSAGE raises them.`;
-  }
-
-  const SIGN_OFF_REPEATS = 3;
-  const EMOJI_ENDING = "emoji";
-  const sentenceBreak = /(?<=[.!?…])\s+|\n+/u;
-  const trailingPunctuation = /(?<![\s.,!?…])[\s.,!?…]+$/u;
-
-  const trailingEmoji =
-    /(?<!(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\uFE0F))(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\uFE0F)+$/u;
-
-  const trailingWord = /(?<![\p{L}\p{N}])[\p{L}\p{N}]+$/u;
-  const wordCharacter = /[\p{L}\p{N}]/u;
-
-  // Delivered replies re-enter context verbatim, so one repeated sentence ending becomes an
-  // in-context habit the model copies into every later reply, mid-reply too ("…обрабатывать ага.
-  // а т-5…"). Naming it on the live tail breaks the loop without touching the cached prefix or
-  // rewriting what was actually delivered. Each reply counts an ending once.
-  export function renderSignOffGuidance(recentReplies: readonly string[]): string | null {
-    const endings = recentReplies.flatMap((reply) => [
-      ...new Set(
-        reply.split(sentenceBreak).flatMap((sentence) => {
-          const text = sentence.trim().replace(trailingPunctuation, "");
-          const match = trailingEmoji.exec(text) ?? trailingWord.exec(text);
-
-          if (match === null || !wordCharacter.test(text.slice(0, match.index))) return [];
-
-          return [trailingEmoji.test(match[0]) ? EMOJI_ENDING : match[0].toLowerCase()];
-        }),
-      ),
-    ]);
-
-    const repeated = [...Map.groupBy(endings, (ending) => ending)].find(
-      (entry) => entry[1].length >= SIGN_OFF_REPEATS,
-    )?.[0];
-
-    if (repeated === undefined) return null;
-
-    return `${requestMetadataHeader}\nYour recent replies keep ending sentences with ${
-      repeated === EMOJI_ENDING ? "an emoji" : `«${repeated}»`
-    }. Do not tack it onto this reply; finish when the substantive content is complete.`;
+    return `${forwardOrigin}${reply}${repliedMediaBlock}${label} #${payload.messageId} from ${speaker}: ${payload.text}${mediaBlock}`;
   }
 }

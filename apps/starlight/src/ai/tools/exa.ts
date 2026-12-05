@@ -1,36 +1,29 @@
 import { createMCPClient } from "@ai-sdk/mcp";
 import type { CallToolResult } from "@ai-sdk/mcp";
-import type { ToolExecutionOptions, ToolSet } from "ai";
 import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { z } from "zod";
 import { Youtube } from "@/ai/tools/youtube";
 
 export namespace Exa {
-  export const profileId = "exa-mcp-v3-limited";
-  export const fetchUrl = z.url().refine((url) => !Youtube.urlPattern.test(url), "Use read_youtube for YouTube URLs");
   export const searchQuery = z
     .string()
     .min(3)
     .max(300)
     .refine(
       (query) => !(query.match(/https?:\/\/[^\s"'<>]+/giu) ?? []).some((url) => Youtube.urlPattern.test(url)),
-      "Use read_youtube for YouTube URLs",
+      "Use read_url for YouTube URLs",
     );
   const DEFAULT_MCP_URL = "https://mcp.exa.ai/mcp";
   const ENABLED_TOOLS = ["web_search_exa", "web_fetch_exa"] as const;
 
   const toolDefinitions = {
     web_fetch_exa: {
-      description:
-        "Fetch the readable content of one non-YouTube web page. Never use this for a YouTube URL or as a fallback when read_youtube fails.",
       inputSchema: z.object({
         maxCharacters: z.number().int().positive().max(6000).optional(),
-        urls: z.array(fetchUrl).length(1),
+        urls: z.array(z.url()).length(1),
       }),
     },
     web_search_exa: {
-      description:
-        "Search the web for current, niche, ambiguous, or uncertain factual information. Never use this to inspect, identify, or summarize a specific YouTube video, including as a fallback when read_youtube fails.",
       inputSchema: z.object({
         numResults: z.number().int().positive().max(5).default(3),
         query: searchQuery,
@@ -38,9 +31,19 @@ export namespace Exa {
     },
   };
 
-  type FetchInput = z.infer<typeof toolDefinitions.web_fetch_exa.inputSchema>;
+  type McpFetchArgs = z.infer<typeof toolDefinitions.web_fetch_exa.inputSchema>;
 
-  type SearchInput = z.infer<typeof toolDefinitions.web_search_exa.inputSchema>;
+  type McpSearchArgs = z.infer<typeof toolDefinitions.web_search_exa.inputSchema>;
+
+  export interface FetchInput {
+    readonly maxCharacters?: number;
+    readonly url: string;
+  }
+
+  export interface SearchInput {
+    readonly numResults?: number;
+    readonly query: string;
+  }
 
   const RATE_LIMIT_PATTERN = /free\s+(?:mcp\s+|plan\s+)?rate limit/iu;
 
@@ -70,7 +73,8 @@ export namespace Exa {
   }
 
   export interface Interface {
-    readonly tools: ToolSet;
+    readonly fetch: (input: FetchInput, signal?: AbortSignal) => Promise<CallToolResult>;
+    readonly search: (input: SearchInput, signal?: AbortSignal) => Promise<CallToolResult>;
   }
 
   export class Service extends Context.Service<Service, Interface>()("starlight/Exa") {}
@@ -124,7 +128,7 @@ export namespace Exa {
       const runPaid = async (
         key: string,
         name: (typeof ENABLED_TOOLS)[number],
-        args: FetchInput | SearchInput,
+        args: McpFetchArgs | McpSearchArgs,
         signal?: AbortSignal,
       ): Promise<CallToolResult> => {
         const paidClient = await createMCPClient({
@@ -146,7 +150,7 @@ export namespace Exa {
       // API key on an ephemeral paid client, then the next call starts free again.
       const runFreeOrPaid = async (
         name: (typeof ENABLED_TOOLS)[number],
-        args: FetchInput | SearchInput,
+        args: McpFetchArgs | McpSearchArgs,
         signal?: AbortSignal,
       ): Promise<CallToolResult> => {
         const freeCall = async () => await freeClient.callTool({ arguments: { ...args }, name, options: { signal } });
@@ -159,23 +163,18 @@ export namespace Exa {
         return await runPaid(paidKey, name, args, signal);
       };
 
-      const tools = {
-        web_fetch_exa: {
-          description: toolDefinitions.web_fetch_exa.description,
-          execute: async (input: FetchInput, options: ToolExecutionOptions<unknown>) =>
-            await runFreeOrPaid("web_fetch_exa", input, options.abortSignal),
-          inputSchema: toolDefinitions.web_fetch_exa.inputSchema,
-        },
-        web_search_exa: {
-          description: toolDefinitions.web_search_exa.description,
-          execute: async (input: SearchInput, options: ToolExecutionOptions<unknown>) =>
-            await runFreeOrPaid("web_search_exa", input, options.abortSignal),
-          inputSchema: toolDefinitions.web_search_exa.inputSchema,
-        },
-      } satisfies ToolSet;
-
       return Service.of({
-        tools,
+        fetch: async (input, signal) =>
+          await runFreeOrPaid(
+            "web_fetch_exa",
+            {
+              ...(input.maxCharacters !== undefined && { maxCharacters: input.maxCharacters }),
+              urls: [input.url],
+            },
+            signal,
+          ),
+        search: async (input, signal) =>
+          await runFreeOrPaid("web_search_exa", { numResults: input.numResults ?? 3, query: input.query }, signal),
       });
     }).pipe(
       // Config failures join the service error channel as typed ExaErrors.

@@ -10,7 +10,6 @@ import { ChatTools } from "@/ai/chat-tools";
 import { DialogueContinuation } from "@/ai/dialogue-continuation";
 import { GuestReply } from "@/ai/guest-reply";
 import { Model } from "@/ai/model";
-import { ReplyMotifs } from "@/ai/reply-motifs";
 import { TopicMetadata } from "@/ai/topic-metadata";
 import { fileApi } from "@/bot";
 import { Conversation } from "@/conversation/conversation";
@@ -112,7 +111,7 @@ const decisions = createOpenRouter({
   compatibility: "strict",
 });
 
-const decisionModel = decisions.evaluationModel("liquid/d1.2-ultra");
+const decisionModel = decisions.evaluationModel("liquid/d1.3-ultra");
 
 const dialogueContinuation = DialogueContinuation.layer(decisionModel);
 
@@ -131,7 +130,6 @@ const infrastructure = Layer.provide(
     replies,
     topicMetadata,
     dialogueContinuation,
-    ReplyMotifs.layer(decisionModel),
     TelegramDelivery.layer(env.STARLIGHT_BOT_TOKEN),
     Hindsight.layer({ apiKey: env.HINDSIGHT_API_KEY, baseUrl: env.HINDSIGHT_BASE_URL }),
     Media.layer({

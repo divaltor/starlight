@@ -1,5 +1,3 @@
-import { tool } from "ai";
-import type { Tool } from "ai";
 import { BunRedis } from "@effect/platform-bun";
 import { Context, Duration, Effect, Layer, Schema } from "effect";
 import type { CacheStrategy, TranscriptResult } from "youtube-transcript-plus";
@@ -12,10 +10,8 @@ import {
   YoutubeTranscriptTooManyRequestError,
   YoutubeTranscriptVideoUnavailableError,
 } from "youtube-transcript-plus";
-import { z } from "zod";
 
 export namespace Youtube {
-  export const profileId = "youtube-transcript-v1";
   export const urlPattern =
     // oxlint-disable-next-line sonarjs/regex-complexity -- supported YouTube URL forms share one validation boundary
     /^https?:\/\/(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)[a-z0-9_-]{11}(?:[?#&/].*)?$/iu;
@@ -26,8 +22,6 @@ export namespace Youtube {
   // Transcripts are immutable; share them for a month so repeat questions
   // never cost extra YouTube requests from our rate-limited IP.
   const CACHE_TTL_MS = 30 * 24 * 3_600_000;
-  const youtubeUrl = z.url().regex(urlPattern, "Expected a YouTube video URL");
-  const bcp47 = z.string().regex(/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/u, "Expected a BCP 47 language code");
 
   export class YoutubeError extends Schema.TaggedError<YoutubeError>()("YoutubeError", {
     message: Schema.String,
@@ -49,8 +43,14 @@ export namespace Youtube {
     readonly videoId: string;
   }
 
+  export interface ReadInput {
+    readonly lang?: string;
+    readonly signal?: AbortSignal;
+    readonly url: string;
+  }
+
   export interface Interface {
-    readonly tools: { readonly read_youtube: Tool<{ lang?: string; url: string }> };
+    readonly read: (input: ReadInput) => Effect.Effect<Transcript, YoutubeError>;
   }
 
   export class Service extends Context.Service<Service, Interface>()("starlight/Youtube") {}
@@ -131,13 +131,9 @@ export namespace Youtube {
   }
 
   function makeService(fetcher: Fetcher): Effect.Effect<Interface> {
-    const readTranscript = Effect.fn("Youtube.readTranscript")(function* readTranscript(
-      url: string,
-      lang: string | undefined,
-      signal: AbortSignal | undefined,
-    ) {
+    const read = Effect.fn("Youtube.read")(function* read(input: ReadInput) {
       const result = yield* Effect.tryPromise({
-        try: async () => await fetcher(url, { lang, signal }),
+        try: async () => await fetcher(input.url, { lang: input.lang, signal: input.signal }),
         catch: (cause) => mapFetchError(cause),
       }).pipe(
         Effect.timeout(Duration.millis(FETCH_TIMEOUT_MS)),
@@ -155,35 +151,20 @@ export namespace Youtube {
       const full = result.segments.map((segment) => `[${formatTimestamp(segment.offset)}] ${segment.text}`).join("\n");
       const truncated = full.length > MAX_TEXT_CHARS;
 
-      const transcript: Transcript = {
+      return {
         author: result.videoDetails.author,
         durationSeconds: result.videoDetails.lengthSeconds,
-        language: result.segments[0]?.lang ?? lang ?? "unknown",
+        language: result.segments[0]?.lang ?? input.lang ?? "unknown",
         // oxlint-disable-next-line typescript/no-misused-spread -- transcript budget counts code points, preserving surrogate pairs
         text: truncated ? [...full].slice(0, MAX_TEXT_CHARS).join("") : full,
         title: result.videoDetails.title,
         totalChars: full.length,
         truncated,
         videoId: result.videoDetails.videoId,
-      };
-
-      return transcript;
+      } satisfies Transcript;
     });
 
-    return Effect.map(Effect.context(), (context) => ({
-      tools: {
-        read_youtube: tool({
-          description:
-            "Fetch the transcript (captions) of a public YouTube video with its title and author. This is the only tool for reading YouTube watch, shorts, embed, live, or youtu.be URLs. Never use Exa to inspect, identify, or summarize a specific YouTube video, including as a fallback when this tool fails; report that the video could not be retrieved instead. Returns timestamped transcript lines, not a summary; summarize from them yourself. Optional lang is a BCP 47 code such as 'en'; omit it for the default track. truncated:true means the tail was cut. Fails when captions are missing, disabled, or YouTube rate-limits this server.",
-          inputSchema: z.object({ lang: bcp47.optional(), url: youtubeUrl }),
-          execute: async (input, options) =>
-            // The layer's context carries the app tracer and loggers; bare `Effect.runPromise` would drop both.
-            await Effect.runPromiseWith(context)(readTranscript(input.url, input.lang, options.abortSignal), {
-              signal: options.abortSignal,
-            }),
-        }),
-      },
-    }));
+    return Effect.succeed({ read });
   }
 
   function mapFetchError(cause: unknown): YoutubeError {

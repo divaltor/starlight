@@ -14,7 +14,6 @@ composer.on("guest_message:text", async (ctx) => {
       const guestReply = yield* GuestReply.Service;
       const chatTools = yield* ChatTools.Service;
       const media = yield* Media.Service;
-      const toolset = yield* chatTools.resolve(chatTools.availableProfile);
 
       const repliedMedia = yield* Effect.all(
         Media.fromTelegramMessage(ctx.guestMessage.reply_to_message).map((source) =>
@@ -28,7 +27,7 @@ composer.on("guest_message:text", async (ctx) => {
         repliedMedia: repliedMedia.filter((item): item is Media.Loaded => item !== null),
         repliedMessage: ctx.guestMessage.reply_to_message?.text ?? ctx.guestMessage.reply_to_message?.caption ?? null,
         sessionId: `guest:${ctx.from.id}:${ctx.update.update_id}`,
-        toolset,
+        tools: chatTools.tools,
       });
     }),
   );

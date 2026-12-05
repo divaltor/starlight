@@ -19,8 +19,8 @@ test("test_evaluates_random_opportunity_when_many_messages_follow_the_bot", asyn
 });
 
 test.each([
-  { probability: 0.79, expected: "silence" },
-  { probability: 0.8, expected: "text" },
+  { probability: 0.54, expected: "silence" },
+  { probability: 0.55, expected: "text" },
 ])("test_gates_text_on_selected_probability_when_probability_is_$probability", async (row) => {
   const result = await runDecision({ probability: row.probability });
   expect(result.decision).toEqual({ type: row.expected });

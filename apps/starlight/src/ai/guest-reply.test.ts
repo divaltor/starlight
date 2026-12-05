@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import type { LanguageModel } from "ai";
+import type { LanguageModel, ToolSet } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
-import type { ChatTools } from "@/ai/chat-tools";
 import { GuestReply } from "@/ai/guest-reply";
 import { Model } from "@/ai/model";
 import { ModelProfile } from "@/ai/model-profile";
@@ -18,13 +17,10 @@ test("test_guest_reply_offers_resolved_tool_alongside_final_output", async () =>
   });
 
   const text = await runGuest(model, {
-    profile: [],
-    tools: {
-      web_lookup: {
-        description: "Return a fixture",
-        execute: () => ({ value: "fresh fact" }),
-        inputSchema: z.object({ query: z.string() }),
-      },
+    web_lookup: {
+      description: "Return a fixture",
+      execute: () => ({ value: "fresh fact" }),
+      inputSchema: z.object({ query: z.string() }),
     },
   });
 
@@ -37,7 +33,7 @@ test("test_guest_reply_offers_only_final_output_when_toolset_empty", async () =>
     doGenerate: [finalOutputResult("direct")],
   });
 
-  const text = await runGuest(model, { profile: [], tools: {} });
+  const text = await runGuest(model, {});
 
   expect(text).toBe("direct");
   expect(offeredTools(model)).toEqual([["final_output"]]);
@@ -48,7 +44,7 @@ test("test_guest_reply_separates_generated_paragraphs_with_blank_lines", async (
     doGenerate: [finalOutputResult("first point", "second point")],
   });
 
-  expect(await runGuest(model, { profile: [], tools: {} })).toBe("first point\n\nsecond point");
+  expect(await runGuest(model, {})).toBe("first point\n\nsecond point");
 });
 
 test("test_guest_reply_returns_only_the_clarification_question_when_context_is_missing", async () => {
@@ -56,7 +52,7 @@ test("test_guest_reply_returns_only_the_clarification_question_when_context_is_m
     doGenerate: [finalClarificationResult("what should I evaluate?")],
   });
 
-  expect(await runGuest(model, { profile: [], tools: {} })).toBe("what should I evaluate?");
+  expect(await runGuest(model, {})).toBe("what should I evaluate?");
 });
 
 test("test_guest_reply_appends_an_exceptional_decision_question_to_the_last_paragraph", async () => {
@@ -64,10 +60,10 @@ test("test_guest_reply_appends_an_exceptional_decision_question_to_the_last_para
     doGenerate: [finalOutputResultWithFollowUp("both work", "do you value comfort or durability more?")],
   });
 
-  expect(await runGuest(model, { profile: [], tools: {} })).toBe("both work do you value comfort or durability more?");
+  expect(await runGuest(model, {})).toBe("both work do you value comfort or durability more?");
 });
 
-async function runGuest(model: LanguageModel, toolset: ChatTools.Resolved) {
+async function runGuest(model: LanguageModel, tools: ToolSet) {
   return await Effect.runPromise(
     Effect.gen(function* () {
       const guestReply = yield* GuestReply.Service;
@@ -77,7 +73,7 @@ async function runGuest(model: LanguageModel, toolset: ChatTools.Resolved) {
         repliedMedia: [],
         repliedMessage: null,
         sessionId: "guest-reply-test",
-        toolset,
+        tools,
       });
     }).pipe(
       Effect.provide(

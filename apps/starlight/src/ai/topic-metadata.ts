@@ -15,6 +15,7 @@ export namespace TopicMetadata {
     route: {
       allowFallbacks: false,
       only: [],
+      order: [],
       requireParameters: true,
     },
   } as const satisfies ModelProfile.Profile;

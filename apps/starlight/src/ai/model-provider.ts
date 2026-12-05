@@ -26,7 +26,7 @@ export namespace ModelProvider {
             allow_fallbacks: profile.route.allowFallbacks,
             data_collection: "deny",
             only: profile.route.only.length === 0 ? undefined : [...profile.route.only],
-            order: profile.route.only.length === 0 ? undefined : [...profile.route.only],
+            order: profile.route.order.length === 0 ? undefined : [...profile.route.order],
             require_parameters: profile.route.requireParameters,
           },
           reasoning: profile.reasoning,

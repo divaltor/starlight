@@ -145,11 +145,7 @@ export namespace Reply {
             ]);
 
             // Pi starts the model request span under this phase, and it inherits these for Langfuse.
-            context.telemetry.setAttributes({
-              "langfuse.session.id": `${lane!.key!.chatId}/${lane!.key!.threadKey}`,
-              "langfuse.user.id": run?.senderId?.toString(),
-              "starlight.private": run?.isPrivate !== false,
-            });
+            context.telemetry.setAttributes(traceAttributes(run, lane!));
 
             if (run?.marker == null) return request;
             const batch = request.messages.findLast((message) => isBatch(message, run.marker!));
@@ -180,13 +176,7 @@ export namespace Reply {
                 metadata,
                 {
                   ...batch,
-                  content: [
-                    ...content,
-                    // A run frozen before `motifs` existed has no value for it.
-                    ...[run.signOff, run.motifs].flatMap((text) =>
-                      text == null ? [] : [{ text, type: "text" as const }],
-                    ),
-                  ],
+                  content,
                 },
                 ...request.messages.slice(index + 1),
               ],
@@ -210,15 +200,19 @@ export namespace Reply {
           afterTool: async (call, result, api, context) => {
             if (call.name === FINAL_OUTPUT && result.control?.terminate === true) nudges.delete(api.conversationId);
 
-            const run = await api.snapshot(runDoc, api.conversationId, context);
+            const [run, lane] = await Promise.all([
+              api.snapshot(runDoc, api.conversationId, context),
+              api.snapshot(LaneDoc.token, api.conversationId, context),
+            ]);
 
-            // Same opt-in as model request content: only chats known to be non-private.
-            if (run?.isPrivate === false) {
-              context.telemetry.setAttributes({
+            context.telemetry.setAttributes({
+              ...(lane !== undefined && traceAttributes(run, lane)),
+              // Same opt-in as model request content: only chats known to be non-private.
+              ...(run?.isPrivate === false && {
                 "langfuse.observation.input": JSON.stringify(call.arguments),
                 "langfuse.observation.output": JSON.stringify(result.output ?? null),
-              });
-            }
+              }),
+            });
 
             // oxlint-disable-next-line unicorn/no-useless-undefined -- Pi hooks signal "no change" with undefined
             return undefined;
@@ -418,6 +412,15 @@ export namespace Reply {
     const suffix = "\n[truncated]".slice(0, maximumBytes);
 
     return new TextDecoder().decode(encoded.slice(0, maximumBytes - suffix.length), { stream: true }) + suffix;
+  }
+
+  function traceAttributes(run: RunValue | undefined, lane: LaneDoc.Value) {
+    return {
+      "langfuse.session.id": `${lane.key!.chatId}/${lane.key!.threadKey}`,
+      ...(run?.senderId != null && { "langfuse.user.id": run.senderId.toString() }),
+      ...(run?.isPrivate === false && run.chatTitle != null && { "langfuse.trace.name": run.chatTitle }),
+      "starlight.private": run?.isPrivate !== false,
+    };
   }
 
   function failure(message: string): ToolExecutionResult {

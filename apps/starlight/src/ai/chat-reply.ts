@@ -8,7 +8,7 @@ export namespace ChatReply {
   export const maxOutputTokens = 4096;
   export const maxToolOutputBytes = 16 * 1024;
   export const maxToolCalls = 3;
-  export const groupReplyLimit = 3;
+  export const groupReplyLimit = 2;
   export const privateReplyLimit = 5;
 
   const reactionEmojiSchema = z.enum(TelegramDelivery.reactionEmojis);

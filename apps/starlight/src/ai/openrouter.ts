@@ -46,6 +46,7 @@ export namespace OpenRouter {
         openRouterRouting: {
           allow_fallbacks: profile.route.allowFallbacks,
           only: [...profile.route.only],
+          order: [...profile.route.order],
           require_parameters: profile.route.requireParameters,
         },
         sendSessionAffinityHeaders: true,
@@ -64,7 +65,10 @@ export namespace OpenRouter {
   }
 
   // Only the parts this rewrite reads; everything else passes through untouched.
-  const payloadSchema = z.looseObject({ messages: z.array(z.looseObject({ role: z.string() })) });
+  const payloadSchema = z.looseObject({
+    messages: z.array(z.looseObject({ role: z.string() })),
+    tools: z.array(z.unknown()).optional(),
+  });
 
   export type Payload = z.infer<typeof payloadSchema>;
 
@@ -75,8 +79,6 @@ export namespace OpenRouter {
     readonly role: "assistant";
     readonly tool_calls?: { function: { arguments: string; name: string }; id: string; type: "function" }[];
   }
-
-  const usageChunkSchema = z.object({ usage: z.object({ cost: z.number() }) });
 
   const userMessageSchema = z.looseObject({
     content: z.array(
@@ -109,9 +111,9 @@ export namespace OpenRouter {
       },
       api: {
         stream: (_target, context, options) =>
-          withBilledCost((hooks) => stream(completions, context, { ...options, ...hooks }), options),
+          withPayloadAndTelemetry((hooks) => stream(completions, context, { ...options, ...hooks }), options),
         streamSimple: (_target, context, options) =>
-          withBilledCost((hooks) => streamSimple(completions, context, { ...options, ...hooks }), options),
+          withPayloadAndTelemetry((hooks) => streamSimple(completions, context, { ...options, ...hooks }), options),
       },
       baseUrl: BASE_URL,
       id: providerId,
@@ -119,18 +121,21 @@ export namespace OpenRouter {
     });
   }
 
-  // pi-ai prices usage from the model's catalog rates, which are zero here; OpenRouter reports the billed cost on
-  // its final usage chunk, so it replaces the total before the result reaches pi-ai's telemetry and the harness.
-  function withBilledCost(
-    start: (hooks: Pick<StreamOptions, "onPayload" | "onProviderStreamEvent">) => AssistantMessageEventStream,
+  // Rewrites OpenRouter cache breakpoints, tool_choice, and non-image media, and records
+  // non-private request/response content for Langfuse. Cost accounting (including BYOK
+  // upstream_inference_cost) is handled natively by pi-ai's OpenRouter usage parser.
+  function withPayloadAndTelemetry(
+    start: (hooks: Pick<StreamOptions, "onPayload">) => AssistantMessageEventStream,
     options?: StreamOptions,
   ): AssistantMessageEventStream {
-    let billedCost: number | undefined;
-
     const inner = start({
       onPayload: (payload) => {
         // Before the media rewrite every attachment is still a data URI, which LangfuseSpanProcessor uploads as media.
-        const parsed = withCacheBreakpoint(payloadSchema.parse(payload));
+        const cached = withCacheBreakpoint(payloadSchema.parse(payload));
+
+        // Requiring a tool call whenever tools are declared prevents plain-text replies that trigger nudge loops.
+        const parsed =
+          cached.tools !== undefined && cached.tools.length > 0 ? { ...cached, tool_choice: "required" } : cached;
 
         recordModelContent(options?.telemetry, "input", {
           ...parsed,
@@ -140,21 +145,13 @@ export namespace OpenRouter {
 
         return rewriteMedia(parsed);
       },
-      onProviderStreamEvent: async (chunk, chunkModel) => {
-        billedCost = usageChunkSchema.safeParse(chunk).data?.usage.cost ?? billedCost;
-        await options?.onProviderStreamEvent?.(chunk, chunkModel);
-      },
     });
 
     const outer = createAssistantMessageEventStream();
 
     void (async () => {
       for await (const event of inner) {
-        if (event.type === "done" && billedCost !== undefined) event.message.usage.cost.total = billedCost;
-
         if (event.type === "done") recordModelContent(options?.telemetry, "output", chatMessage(event.message));
-
-        if (event.type === "error" && billedCost !== undefined) event.error.usage.cost.total = billedCost;
 
         outer.push(event);
       }
