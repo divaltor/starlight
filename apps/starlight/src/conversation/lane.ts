@@ -1,8 +1,8 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, UserMessage } from "@earendil-works/pi-ai";
-import { configure, defineTask } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, defineTask } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord";
-import type { AgentChange, EntryDraft, Task, TaskRuntime, Tx } from "@earendil-works/pi-durable";
+import type { AgentChange, ConversationId, EntryDraft, Task, TaskRuntime, Tx } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
 import { ChatReply } from "@/ai/chat-reply";
 import { CanonicalJson } from "@/context/canonical-json";
@@ -219,7 +219,11 @@ export namespace Lane {
         ? await tx.task(lane.ownership.sleeper.taskId)
         : undefined;
 
+    // Existing lanes keep their initial pi.agent document across restarts; sync before any table writes.
+    if (existing !== null) await syncAgent(tx, existing, admission.agent);
+
     const conversationId = existing ?? (await createLane(tx, admission.agent));
+
     index.conversationId = conversationId;
     const draft = lane ?? (await tx.doc(LaneDoc.token, conversationId));
     draft.key = { ...admission.key };
@@ -256,6 +260,20 @@ export namespace Lane {
     await configure(tx, created.id, agent);
 
     return created.id;
+  }
+
+  async function syncAgent(tx: Tx, conversationId: ConversationId, desired: AgentChange) {
+    const current = await tx.doc(AgentDoc, conversationId);
+
+    if (
+      current.model?.modelId === desired.model?.modelId &&
+      current.model?.provider === desired.model?.provider &&
+      current.thinkingLevel === desired.thinkingLevel
+    ) {
+      return;
+    }
+
+    await configure(tx, conversationId, desired);
   }
 
   async function start(deps: Deps, runtime: Runtime, state: Extract<State, { phase: "run" }>, context: Context) {

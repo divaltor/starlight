@@ -9,7 +9,7 @@ import type {
 import { stream, streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
 import { ChatReply } from "@/ai/chat-reply";
-import type { ModelProfile } from "@/ai/model-profile";
+import { ModelProfile } from "@/ai/model-profile";
 import { Prompt } from "@/context/prompt";
 import { recordModelContent } from "@/instrumentation";
 
@@ -117,7 +117,8 @@ export namespace OpenRouter {
       },
       baseUrl: BASE_URL,
       id: providerId,
-      models: [completions],
+      // Register every known profile ID so in-flight or pre-upgrade lanes resolve cleanly to the active model.
+      models: Object.values(ModelProfile.profiles).map(model),
     });
   }
 

@@ -2,7 +2,14 @@ import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { createRegistry, createSession, defineDoc, defineExtension, Harness } from "@earendil-works/pi-durable";
+import {
+  AgentDoc,
+  createRegistry,
+  createSession,
+  defineDoc,
+  defineExtension,
+  Harness,
+} from "@earendil-works/pi-durable";
 import type { JsonObject, TaskId } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { Dispatch } from "@/conversation/dispatch";
@@ -383,6 +390,80 @@ test("test_batch_is_frozen_in_message_order_when_a_later_message_is_admitted_fir
   LaneDoc.admit(lane, laneItem(10, "first"), 2, 0, timing);
 
   expect(LaneDoc.freeze(lane).map((item) => item.payload.text)).toEqual(["first", "second"]);
+});
+
+// Our product must update an existing lane's stored pi.agent model when STARLIGHT_MODEL changes,
+// because stale model IDs fail generation with reason "no_model" after deploys.
+test("test_existing_lane_updates_stored_agent_model_when_starlight_model_changes", async () => {
+  const timing = { maxWaitMs: 10_000, quietMs: 3000 };
+  const key = { assistantId: 1, chatId: 99, threadKey: 0 };
+
+  const delivery = Dispatch.task({
+    deliver: async () => await Promise.resolve({ receipt: { telegramMessageId: null } }),
+    random: () => 0,
+  });
+
+  const lane = Lane.task({
+    chat: async () => await Promise.resolve({ isPremium: true, isPrivate: true, title: null }),
+    delivery,
+    log: () => {},
+    recall: async () => await Promise.resolve(null),
+    record: async () => {
+      await Promise.resolve();
+    },
+    timing,
+    typing: async () => {
+      await Promise.resolve();
+    },
+  });
+
+  const registry = createRegistry();
+  registry.install(defineExtension({ name: "starlight.lanes", tasks: [lane] }));
+
+  const harness = await Harness.open(new MemoryStorage(), { models: createModels(), registry }, BACKGROUND_CONTEXT);
+
+  try {
+    await harness.commit(
+      async (tx) =>
+        await Lane.admit(tx, {
+          agent: {
+            model: { modelId: "google/gemini-3-flash-preview", provider: "starlight-openrouter" },
+            thinkingLevel: "low",
+          },
+          item: laneItem(1, "before"),
+          key,
+          now: 1000,
+          task: lane,
+          timing,
+          updateId: 1,
+        }),
+      BACKGROUND_CONTEXT,
+    );
+
+    await harness.commit(
+      async (tx) =>
+        await Lane.admit(tx, {
+          agent: {
+            model: { modelId: "google/gemini-3.8-flash", provider: "starlight-openrouter" },
+            thinkingLevel: "low",
+          },
+          item: laneItem(2, "after"),
+          key,
+          now: 2000,
+          task: lane,
+          timing,
+          updateId: 2,
+        }),
+      BACKGROUND_CONTEXT,
+    );
+
+    const index = await harness.snapshot(LaneDoc.index, ConversationKey.format(key), BACKGROUND_CONTEXT);
+    const storedAgent = await harness.snapshot(AgentDoc, index!.conversationId!, BACKGROUND_CONTEXT);
+
+    expect(storedAgent?.model).toEqual({ modelId: "google/gemini-3.8-flash", provider: "starlight-openrouter" });
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
 });
 
 function laneItem(messageId: number, text: string, mediaGroupId: string | null = null): LaneDoc.Item & JsonObject {
