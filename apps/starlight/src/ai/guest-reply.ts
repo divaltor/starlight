@@ -48,7 +48,7 @@ export namespace GuestReply {
       return Service.of({
         generate: Effect.fn("GuestReply.generate")(function* generate(input) {
           const generated = yield* model.generate({
-            instructions: `${personaPromptText}\n\n${guestPromptText}`,
+            instructions: `${personaPromptText}\n\n${guestPromptText}\n\nCurrent date: ${new Date().toISOString().slice(0, 10)}`,
             maxOutputTokens: MAX_OUTPUT_TOKENS,
             maxToolOutputBytes: ChatReply.maxToolOutputBytes,
             maxToolCalls: Object.keys(input.tools).length > 0 ? ChatReply.maxToolCalls : 0,
