@@ -17,7 +17,7 @@ COPY packages/api/package.json ./packages/api/package.json
 COPY packages/utils/package.json ./packages/utils/package.json
 COPY packages/crypto/package.json ./packages/crypto/package.json
 
-RUN bun install
+RUN bun install --ignore-scripts
 
 COPY . .
 
