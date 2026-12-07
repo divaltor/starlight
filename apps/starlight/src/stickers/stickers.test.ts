@@ -15,6 +15,7 @@ interface MemorySetRow {
 
 function createMemoryStore() {
   const captions = new Map<string, string>();
+  const embeddings = new Map<string, readonly number[]>();
   const chatSets = new Map<number, Map<string, MemorySetRow>>();
 
   const setsFor = (chatId: number) => {
@@ -82,6 +83,18 @@ function createMemoryStore() {
 
         return result;
       }),
+    readEmbeddings: (fileUniqueIds) =>
+      Effect.sync(() => {
+        const result = new Map<string, readonly number[]>();
+
+        for (const id of fileUniqueIds) {
+          const vector = embeddings.get(id);
+
+          if (vector !== undefined) result.set(id, vector);
+        }
+
+        return result;
+      }),
     recordAppearance: (input) =>
       Effect.sync(() => {
         const sets = setsFor(input.chatId);
@@ -108,6 +121,12 @@ function createMemoryStore() {
       Effect.sync(() => {
         for (const [id, caption] of entries.entries()) {
           if (!captions.has(id)) captions.set(id, caption);
+        }
+      }),
+    saveEmbeddings: (entries) =>
+      Effect.sync(() => {
+        for (const [id, vector] of entries.entries()) {
+          embeddings.set(id, vector);
         }
       }),
     syncNativeSet: (chatId, setName) =>
@@ -141,7 +160,7 @@ function createMemoryStore() {
       }),
   };
 
-  return { captions, setsFor, store };
+  return { captions, embeddings, setsFor, store };
 }
 
 function makeSticker(input: {
@@ -450,6 +469,137 @@ test("test_add_manual_set_validates_canonicalizes_promotes_and_surfaces_errors",
       failSave = true;
       const failure = yield* stickers.addManualSet(-2001, "CanonicalPack").pipe(Effect.flip);
       expect(failure).toBeInstanceOf(Stickers.StickersError);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+// Our product must fuse lexical (including Russian typos) and vector retrieval via RRF, cache sticker
+// embeddings across queries, apply the reranker when available, and fall back to RRF when reranking
+// fails or to lexical-only when embeddings are unavailable.
+test("test_catalog_hybrid_fuses_lexical_and_vector_reranks_and_falls_back_to_rrf_or_lexical", async () => {
+  const memory = createMemoryStore();
+  memory.captions.set("u_typo", 'цитата: karri: "чат пасмешише просто" (насмешка над чатом)');
+  memory.captions.set("u_semantic", 'цитата: sl: "да мне похуй" (полное безразличие)');
+  memory.captions.set("u_both", 'цитата: Vian: "ну и цирк тут устроили, чат посмешище" (разочарование)');
+
+  const embedCalls: string[][] = [];
+  let failEmbeddings = false;
+  let rerankMode: "fail" | "promote_semantic" = "promote_semantic";
+
+  const packStickers = [
+    makeSticker({ emoji: "🤡", fileId: "f_typo", fileUniqueId: "u_typo" }),
+    makeSticker({ emoji: "😐", fileId: "f_semantic", fileUniqueId: "u_semantic" }),
+    makeSticker({ emoji: "🎪", fileId: "f_both", fileUniqueId: "u_both" }),
+  ];
+
+  const layer = Stickers.layerWithDeps({
+    captionBatch: () => Effect.succeed(new Map()),
+    downloadThumbnail: () => Effect.succeed(null),
+    embedTexts: (texts) =>
+      Effect.sync(() => {
+        embedCalls.push([...texts]);
+
+        if (failEmbeddings) return null;
+
+        return texts.map((text): readonly number[] => {
+          if (text.includes("похуй") || text.includes("плевать")) return [1, 0, 0];
+
+          if (text.includes("цирк") || text.includes("посмешище")) return [0.7, 0.7, 0];
+
+          return [0, 1, 0];
+        });
+      }),
+    rerank: (_query, candidates) =>
+      Effect.sync(() => {
+        if (rerankMode === "fail") return null;
+
+        const semantic = candidates.find((item) => item.id === "u_semantic");
+
+        return semantic === undefined
+          ? candidates
+          : [semantic, ...candidates.filter((item) => item.id !== "u_semantic")];
+      }),
+    store: memory.store,
+    telegramApi: {
+      getChat: async () => await Promise.resolve({}),
+      getStickerSet: async (name) =>
+        await Promise.resolve({ name, sticker_type: "regular", stickers: packStickers, title: name }),
+    },
+  });
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const stickers = yield* Stickers.Service;
+
+      // First query embeds all 3 captions + the query, persists caption embeddings, and applies reranker order.
+      const reranked = yield* stickers.catalog(["chat_pack"], "мне плевать цирк");
+      expect(reranked.map((item) => item.id)).toEqual(["u_semantic", "u_both", "u_typo"]);
+      expect(embedCalls).toHaveLength(2);
+      expect(memory.embeddings.size).toBe(3);
+
+      // When reranker fails (e.g. quota/API outage), RRF order is returned and stored caption embeddings are reused.
+      rerankMode = "fail";
+      const rrfFallback = yield* stickers.catalog(["chat_pack"], "посмешище цирк");
+      expect(rrfFallback[0]?.id).toBe("u_both");
+      expect(rrfFallback.map((item) => item.id)).toContain("u_typo");
+      // Only the query itself was embedded on the second search; cached sticker embeddings were not recomputed.
+      expect(embedCalls).toHaveLength(3);
+      expect(embedCalls[2]).toEqual(["посмешище цирк"]);
+
+      // When embeddings API also fails, BM25 + char 3-grams still ranks exact + typo matches ("посмешище" -> "пасмешише") first.
+      failEmbeddings = true;
+      const lexicalFallback = yield* stickers.catalog(["chat_pack"], "посмешище");
+      expect(lexicalFallback.slice(0, 2).map((item) => item.id)).toEqual(["u_both", "u_typo"]);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+// Our product must index packs beyond 150 stickers while bounding browse and query payloads so large
+// packs neither drop late stickers nor overflow the tool output budget.
+test("test_catalog_searches_beyond_150_stickers_and_bounds_browse_and_query_results", async () => {
+  const memory = createMemoryStore();
+  const totalStickers = 220;
+
+  const packStickers = Array.from({ length: totalStickers }, (_, index) => {
+    const id = `u_${index}`;
+
+    const caption =
+      index === 205
+        ? 'цитата: sl: "я че лох / бекапы делать" (пренебрежение бекапами)'
+        : `обычный стикер номер ${index}`;
+
+    memory.captions.set(id, caption);
+
+    return makeSticker({ emoji: "😀", fileId: `f_${index}`, fileUniqueId: id });
+  });
+
+  const layer = Stickers.layerWithDeps({
+    captionBatch: () => Effect.succeed(new Map()),
+    downloadThumbnail: () => Effect.succeed(null),
+    store: memory.store,
+    telegramApi: {
+      getChat: async () => await Promise.resolve({}),
+      getStickerSet: async (name) =>
+        await Promise.resolve({ name, sticker_type: "regular", stickers: packStickers, title: name }),
+    },
+  });
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const stickers = yield* Stickers.Service;
+
+      // Omitting query returns a bounded browse sample rather than dumping all 220 stickers.
+      const browse = yield* stickers.catalog(["big_pack"]);
+      expect(browse).toHaveLength(30);
+
+      // Querying finds sticker #205 (past the old 150 cap) and caps results to 10.
+      const found = yield* stickers.catalog(["big_pack"], "бэкапы делать");
+      expect(found[0]?.id).toBe("u_205");
+      expect(found.length).toBeLessThanOrEqual(10);
+
+      // Broad query matching all 220 stickers is still capped at 10 results.
+      const broad = yield* stickers.catalog(["big_pack"], "обычный стикер");
+      expect(broad).toHaveLength(10);
     }).pipe(Effect.provide(layer)),
   );
 });

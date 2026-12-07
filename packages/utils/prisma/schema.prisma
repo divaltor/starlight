@@ -316,9 +316,10 @@ model MemoryObservation {
 }
 
 model Sticker {
-  fileUniqueId String   @id @map("file_unique_id")
-  caption      String   @db.Text
-  createdAt    DateTime @default(now()) @map("created_at")
+  fileUniqueId String                       @id @map("file_unique_id")
+  caption      String                       @db.Text
+  embedding    Unsupported("vector(1024)")? @map("embedding")
+  createdAt    DateTime                     @default(now()) @map("created_at")
 
   @@map("stickers")
 }

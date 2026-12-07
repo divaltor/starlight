@@ -411,16 +411,18 @@ export namespace Reply {
     query: z
       .string()
       .trim()
-      .max(120)
+      .max(160)
       .optional()
-      .describe("Optional short filter by vibe, meme text, or emoji; omit to browse the full pack"),
+      .describe(
+        "Short Russian query describing the vibe, reaction, meme text, speaker, or emoji (uses semantic + lexical search); omit only to browse a small sample",
+      ),
   });
 
   function findStickersTool(deps: Deps) {
     return defineTool({
       name: FIND_STICKERS,
       description:
-        "Inspect the group chat's latest available stickers (id, emoji, description). Call only when group stickers are available and a sticker would genuinely land well, or when explicitly asked for a sticker.",
+        "Search the group chat's available stickers (returns top matching id, emoji, caption). Pass a query describing the desired reaction, vibe, or quote. Call only when group stickers are available and a sticker would genuinely land well, or when explicitly asked for a sticker.",
       parameters: jsonSchema(findStickersSchema),
       replay: "safe",
       execute: async (args, api, context) => {

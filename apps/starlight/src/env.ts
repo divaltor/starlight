@@ -51,7 +51,13 @@ export function createBotEnv(runtimeEnv: NodeJS.ProcessEnv = process.env) {
       OPENROUTER_API_KEY: z.string().trim().min(1),
       STARLIGHT_MODEL: z.enum(ModelProfile.modelIds).default(ModelProfile.ids.gemini38Flash),
       STICKER_CAPTION_MODEL: z.string().trim().min(1).optional(),
+      STICKER_EMBEDDING_MODEL: z.string().trim().min(1).default("BAAI/bge-m3"),
       TOPIC_METADATA_MODEL: z.string().trim().min(1).optional(),
+
+      // Internal Docker service discovery does not terminate TLS.
+      // oxlint-disable-next-line sonarjs/no-clear-text-protocols
+      CLASSIFICATION_URL: z.url().optional(),
+      CLASSIFICATION_API_TOKEN: z.string().trim().min(1).optional(),
 
       AWS_ACCESS_KEY_ID: z.string(),
       AWS_SECRET_ACCESS_KEY: z.string(),
@@ -103,6 +109,14 @@ export function createBotEnv(runtimeEnv: NodeJS.ProcessEnv = process.env) {
               logs: raw.AXIOM_LOGS_DATASET,
             },
           },
+    stickerEmbeddings:
+      raw.CLASSIFICATION_URL !== undefined && raw.CLASSIFICATION_API_TOKEN !== undefined
+        ? {
+            apiToken: raw.CLASSIFICATION_API_TOKEN,
+            baseUrl: raw.CLASSIFICATION_URL,
+            model: raw.STICKER_EMBEDDING_MODEL,
+          }
+        : undefined,
   };
 }
 

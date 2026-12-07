@@ -141,6 +141,8 @@ const infrastructure = Layer.provide(
     }),
     Stickers.layer({
       captionModel: env.STICKER_CAPTION_MODEL,
+      decisionModel,
+      embeddings: env.stickerEmbeddings,
       openRouterApiKey: env.OPENROUTER_API_KEY,
       telegramApi: fileApi,
     }),
