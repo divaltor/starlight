@@ -1,6 +1,5 @@
 import { cleanupTweetText, extractTweetId, prisma } from "@starlight/utils";
-import { Duration, Effect, Option, Schema } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { Option, Schema } from "effect";
 import { Composer, GrammyError, InlineKeyboard, InputFile } from "grammy";
 import tmp from "tmp";
 import env from "@/env";
@@ -22,10 +21,6 @@ const VIDEO_TOO_LARGE_MESSAGE = "Video is too large, can't be sent.";
 const TELEGRAM_VIDEO_UPLOAD_LIMIT_BYTES = 50 * 1024 * 1024;
 const VIDEO_HEAD_TIMEOUT_MS = 3000;
 const VIDEO_DIMENSIONS_RE = /\/(?<width>\d+)x(?<height>\d+)\//u;
-
-const ContentLengthResponse = Schema.Struct({
-  headers: Schema.Struct({ "content-length": Schema.FiniteFromString }),
-});
 
 const WHITELISTED_CHAT_IDS = new Set(env.WHITELIST_CHAT_IDS);
 
@@ -172,17 +167,13 @@ type FreshDownloadOutcome =
   | { status: "failed_notified" };
 
 async function fetchContentLength(url: string): Promise<number | null> {
-  const size = await runtime.runPromise(
-    HttpClient.head(url).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaNoBody(ContentLengthResponse)),
-      Effect.map((response) => response.headers["content-length"]),
-      Effect.timeout(Duration.millis(VIDEO_HEAD_TIMEOUT_MS)),
-      Effect.option,
-    ),
+  const response = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(VIDEO_HEAD_TIMEOUT_MS) }).catch(
+    () => null,
   );
 
-  return Option.getOrNull(size);
+  if (response === null || !response.ok) return null;
+
+  return Option.getOrNull(Schema.decodeUnknownOption(Schema.FiniteFromString)(response.headers.get("content-length")));
 }
 
 async function selectUploadableApiVideo(
