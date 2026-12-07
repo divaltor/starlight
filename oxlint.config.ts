@@ -112,6 +112,8 @@ export default defineConfig({
     "sonarjs/pseudo-random": "off",
     // TODO comments track planned follow-up work on purpose.
     "sonarjs/todo-tag": "off",
+    // Object literals follow domain field order, not shorthand-first grouping.
+    "sonarjs/shorthand-property-grouping": "off",
     "eslint/no-warning-comments": "off",
     // shadcn/ui components export cva variant helpers next to components, and
     // forwarding React props (`onClick={action.onClick}`) is not a handler

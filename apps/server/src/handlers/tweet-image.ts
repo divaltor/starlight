@@ -273,11 +273,11 @@ async function uploadPendingInlineVideoPhoto(tweetId: string, theme: Theme, titl
 
   await Promise.all([
     s3.write(s3Path, result.buffer, { type: IMAGE_JPEG_TYPE }),
-    s3.write(
-      thumbnailS3Path,
-      await sharp(result.buffer).resize({ width: THUMBNAIL_WIDTH }).jpeg({ quality: 80 }).toBuffer(),
-      { type: IMAGE_JPEG_TYPE },
-    ),
+    sharp(result.buffer)
+      .resize({ width: THUMBNAIL_WIDTH })
+      .jpeg({ quality: 80 })
+      .toBuffer()
+      .then(async (thumbnail) => await s3.write(thumbnailS3Path, thumbnail, { type: IMAGE_JPEG_TYPE })),
   ]);
 
   return InlineQueryResultBuilder.photo(`tweet_vid:${tweetId}:${theme}`, `${env.BASE_CDN_URL}/${s3Path}`, {
@@ -298,11 +298,11 @@ async function uploadInlinePhoto(tweetId: string, variant: string, title: string
 
   await Promise.all([
     s3.write(s3Path, result.buffer, { type: IMAGE_JPEG_TYPE }),
-    s3.write(
-      thumbnailS3Path,
-      await sharp(result.buffer).resize({ width: THUMBNAIL_WIDTH }).jpeg({ quality: 80 }).toBuffer(),
-      { type: IMAGE_JPEG_TYPE },
-    ),
+    sharp(result.buffer)
+      .resize({ width: THUMBNAIL_WIDTH })
+      .jpeg({ quality: 80 })
+      .toBuffer()
+      .then(async (thumbnail) => await s3.write(thumbnailS3Path, thumbnail, { type: IMAGE_JPEG_TYPE })),
   ]);
 
   return InlineQueryResultBuilder.photo(`tweet:${tweetId}:${variant}`, `${env.BASE_CDN_URL}/${s3Path}`, {

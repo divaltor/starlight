@@ -257,6 +257,9 @@ function createTestBot(sent: { method: string; payload: unknown }[]) {
       is_bot: true,
       supports_inline_queries: true,
       supports_join_request_queries: false,
+      supports_guest_queries: false,
+      needs_inline_query_location: false,
+      has_topic_sidebar: false,
       username: "test_bot",
     },
     client: {

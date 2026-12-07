@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage, UserMessage } from "@earendil-works/pi-ai";
 import { AgentDoc, configure, defineTask } from "@earendil-works/pi-durable";
-import type { JsonValue } from "@earendil-works/chord";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { AgentChange, ConversationId, EntryDraft, Task, TaskRuntime, Tx } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
 import { ChatReply } from "@/ai/chat-reply";

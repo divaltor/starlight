@@ -232,7 +232,7 @@ export namespace Reply {
             if (answered || marker === null || count >= MAX_NUDGES) return undefined;
             nudges.set(api.conversationId, { count: count + 1, marker });
 
-            return { continue: NUDGE };
+            return { kind: "continue", continue: NUDGE };
           },
         }),
         hook(ToolTask, {
@@ -261,7 +261,7 @@ export namespace Reply {
           beforeCompact: async (compaction, api, context) => {
             const stored = await api.memo<string>("starlight.summary", context);
 
-            if (stored !== undefined) return { summary: stored };
+            if (stored !== undefined) return { kind: "summary", summary: stored };
             const lane = await api.snapshot(LaneDoc.token, api.conversationId, context);
 
             // Hindsight must hold every fact the summary is about to drop before recall relies on it.
@@ -281,7 +281,7 @@ export namespace Reply {
               scopes: [],
             });
 
-            return { summary: await api.memo("starlight.summary", summary, context) };
+            return { kind: "summary", summary: await api.memo("starlight.summary", summary, context) };
           },
         }),
       ],

@@ -54,10 +54,7 @@ boundary.use(topicCreatedHandler);
 
 await bot.init();
 
-// getMe returns only the primary username; secondary usernames are listed only in getChat.
-const botChat = await bot.api.getChat(bot.botInfo.id);
-
-boundary.use(messageHandler(botChat.active_usernames ?? [bot.botInfo.username]));
+boundary.use(messageHandler(bot.botInfo.active_usernames ?? [bot.botInfo.username!]));
 
 const POLLING_MAX_RETRY_MS = 1000 * 60 * 5;
 

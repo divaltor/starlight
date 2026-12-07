@@ -46,6 +46,9 @@ test("test_propagates_downstream_error_once_when_chat_member_is_cached", async (
       allows_users_to_create_topics: false,
       can_manage_bots: false,
       supports_join_request_queries: false,
+      supports_guest_queries: false,
+      needs_inline_query_location: false,
+      has_topic_sidebar: false,
     },
   });
 
