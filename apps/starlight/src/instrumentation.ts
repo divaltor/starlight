@@ -59,11 +59,15 @@ export function initTelemetry(backends: TelemetryConfig): void {
         const sessionId = span.runtimeContext?.["langfuse.session.id"];
         const traceName = span.runtimeContext?.["langfuse.trace.name"];
         const userId = span.runtimeContext?.["langfuse.user.id"];
+        const tags = span.runtimeContext?.["langfuse.trace.tags"];
+        const feature = span.runtimeContext?.["langfuse.observation.metadata.feature"];
 
         return {
           ...(typeof sessionId === "string" && { "langfuse.session.id": sessionId }),
           ...(typeof traceName === "string" && { "langfuse.trace.name": traceName }),
           ...(typeof userId === "string" && { "langfuse.user.id": userId }),
+          ...(typeof feature === "string" && { "langfuse.observation.metadata.feature": feature }),
+          ...(Array.isArray(tags) && tags.every((tag) => typeof tag === "string") && { "langfuse.trace.tags": tags }),
           ...(span.runtimeContext?.["starlight.private"] === true && { "starlight.private": true }),
         };
       },

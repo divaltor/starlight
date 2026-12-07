@@ -483,8 +483,8 @@ test("test_add_manual_set_validates_canonicalizes_promotes_and_surfaces_errors",
 });
 
 // Our product must fuse lexical (including Russian typos) and vector retrieval via RRF, cache sticker
-// embeddings across queries, apply the reranker when available, and fall back to RRF when reranking
-// fails or to lexical-only when embeddings are unavailable.
+// embeddings across queries, try rerankers in priority order (primary -> self-hosted fallback -> RRF),
+// and fall back to lexical-only when embeddings are unavailable.
 test("test_catalog_hybrid_fuses_lexical_and_vector_reranks_and_falls_back_to_rrf_or_lexical", async () => {
   const memory = createMemoryStore();
   memory.captions.set("u_typo", 'цитата: karri: "чат пасмешише просто" (насмешка над чатом)');
@@ -493,7 +493,9 @@ test("test_catalog_hybrid_fuses_lexical_and_vector_reranks_and_falls_back_to_rrf
 
   const embedCalls: string[][] = [];
   let failEmbeddings = false;
-  let rerankMode: "fail" | "promote_semantic" = "promote_semantic";
+  let primaryRerankMode: "fail" | "promote_semantic" = "promote_semantic";
+  let fallbackRerankMode: "fail" | "promote_typo" = "promote_typo";
+  let fallbackRerankCalls = 0;
 
   const packStickers = [
     makeSticker({ emoji: "🤡", fileId: "f_typo", fileUniqueId: "u_typo" }),
@@ -518,16 +520,28 @@ test("test_catalog_hybrid_fuses_lexical_and_vector_reranks_and_falls_back_to_rrf
           return [0, 1, 0];
         });
       }),
-    rerank: (_query, candidates) =>
-      Effect.sync(() => {
-        if (rerankMode === "fail") return null;
+    rerankers: [
+      (_query, candidates) =>
+        Effect.sync(() => {
+          if (primaryRerankMode === "fail") return null;
 
-        const semantic = candidates.find((item) => item.id === "u_semantic");
+          const semantic = candidates.find((item) => item.id === "u_semantic");
 
-        return semantic === undefined
-          ? candidates
-          : [semantic, ...candidates.filter((item) => item.id !== "u_semantic")];
-      }),
+          return semantic === undefined
+            ? candidates
+            : [semantic, ...candidates.filter((item) => item.id !== "u_semantic")];
+        }),
+      (_query, candidates) =>
+        Effect.sync(() => {
+          fallbackRerankCalls += 1;
+
+          if (fallbackRerankMode === "fail") return null;
+
+          const typo = candidates.find((item) => item.id === "u_typo");
+
+          return typo === undefined ? candidates : [typo, ...candidates.filter((item) => item.id !== "u_typo")];
+        }),
+    ],
     store: memory.store,
     telegramApi: {
       getChat: async () => await Promise.resolve({}),
@@ -540,20 +554,27 @@ test("test_catalog_hybrid_fuses_lexical_and_vector_reranks_and_falls_back_to_rrf
     Effect.gen(function* () {
       const stickers = yield* Stickers.Service;
 
-      // First query embeds all 3 captions + the query, persists caption embeddings, and applies reranker order.
+      // First query embeds all 3 captions + query, persists caption embeddings, and uses primary reranker without calling fallback.
       const reranked = yield* stickers.catalog(["chat_pack"], "мне плевать цирк");
       expect(reranked.map((item) => item.id)).toEqual(["u_semantic", "u_both", "u_typo"]);
       expect(embedCalls).toHaveLength(2);
       expect(memory.embeddings.size).toBe(3);
+      expect(fallbackRerankCalls).toBe(0);
 
-      // When reranker fails (e.g. quota/API outage), RRF order is returned and stored caption embeddings are reused.
-      rerankMode = "fail";
-      const rrfFallback = yield* stickers.catalog(["chat_pack"], "посмешище цирк");
-      expect(rrfFallback[0]?.id).toBe("u_both");
-      expect(rrfFallback.map((item) => item.id)).toContain("u_typo");
+      // When primary reranker fails (e.g. quota/API outage), the self-hosted fallback reranker runs instead of plain RRF.
+      primaryRerankMode = "fail";
+      const selfHostedFallback = yield* stickers.catalog(["chat_pack"], "посмешище цирк");
+      expect(selfHostedFallback[0]?.id).toBe("u_typo");
+      expect(fallbackRerankCalls).toBe(1);
       // Only the query itself was embedded on the second search; cached sticker embeddings were not recomputed.
       expect(embedCalls).toHaveLength(3);
       expect(embedCalls[2]).toEqual(["посмешище цирк"]);
+
+      // When both rerankers fail, plain RRF order is returned.
+      fallbackRerankMode = "fail";
+      const rrfFallback = yield* stickers.catalog(["chat_pack"], "посмешище цирк");
+      expect(rrfFallback[0]?.id).toBe("u_both");
+      expect(rrfFallback.map((item) => item.id)).toContain("u_typo");
 
       // When embeddings API also fails, BM25 + char 3-grams still ranks exact + typo matches ("посмешище" -> "пасмешише") first.
       failEmbeddings = true;
