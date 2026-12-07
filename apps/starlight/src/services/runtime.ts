@@ -1,9 +1,6 @@
-import { isSpanContextValid, ROOT_CONTEXT, trace } from "@opentelemetry/api";
-import { logs, SeverityNumber } from "@opentelemetry/api-logs";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import type { LogRecord } from "@opentelemetry/api-logs";
-import { OtelTracer, Resource } from "@effect/opentelemetry";
-import { Layer, Logger, ManagedRuntime, pipe, References } from "effect";
+import { OtelLogger, OtelTracer, Resource } from "@effect/opentelemetry";
+import { Layer, Logger, ManagedRuntime, References } from "effect";
 import { FetchHttpClient } from "effect/http";
 import type { LogLevel } from "effect/LogLevel";
 import { ChatTools } from "@/ai/chat-tools";
@@ -15,6 +12,7 @@ import { fileApi } from "@/bot";
 import { Conversation } from "@/conversation/conversation";
 import { TelegramDelivery } from "@/conversation/delivery";
 import { createBotEnv } from "@/env";
+import { createOtlpLogProcessor } from "@/instrumentation";
 import { Hindsight } from "@/memory/hindsight";
 import { HindsightRetention } from "@/memory/hindsight-retention";
 import { Memory } from "@/memory/memory";
@@ -26,16 +24,6 @@ import { Twitter } from "@/ai/tools/twitter";
 import { Youtube } from "@/ai/tools/youtube";
 
 const env = createBotEnv();
-
-// Effect log levels mapped onto OpenTelemetry severity families.
-const SEVERITY: Record<string, SeverityNumber> = {
-  TRACE: SeverityNumber.TRACE,
-  DEBUG: SeverityNumber.DEBUG,
-  INFO: SeverityNumber.INFO,
-  WARN: SeverityNumber.WARN,
-  ERROR: SeverityNumber.ERROR,
-  FATAL: SeverityNumber.FATAL,
-};
 
 const LOG_LEVELS: Record<string, LogLevel> = {
   debug: "Debug",
@@ -50,44 +38,19 @@ function parseLogLevel(name: string): LogLevel {
   return LOG_LEVELS[name.toLowerCase()] ?? "Info";
 }
 
-// Emits structured records straight to the global OTel LoggerProvider; a no-op
-// until initTelemetry registers one.
-type StructuredLogOutput = ReturnType<(typeof Logger.formatStructured)["log"]>;
-
-function otelSink(): Logger.Logger<unknown, void> {
-  const otel = logs.getLogger("starlight-bot");
-
-  function emitLogRecord(output: StructuredLogOutput): void {
-    const message = Array.isArray(output.message) ? output.message.join(" ") : String(output.message);
-    // Attaches the active span so SigNoz links the log to its trace.
-    const spanContext = trace.getActiveSpan()?.spanContext();
-    otel.emit({
-      severityNumber: SEVERITY[output.level] ?? SeverityNumber.INFO,
-      severityText: output.level,
-      body: message,
-      timestamp: Date.parse(output.timestamp),
-      context:
-        spanContext && isSpanContextValid(spanContext) ? trace.setSpanContext(ROOT_CONTEXT, spanContext) : undefined,
-      attributes: {
-        ...output.annotations,
-        cause: output.cause,
-        fiberId: output.fiberId,
-        spans: output.spans,
-      },
-    } satisfies LogRecord);
-  }
-
-  return pipe(Logger.formatStructured, Logger.map(emitLogRecord));
-}
-
 const production = env.NODE_ENV === "production";
 
+const resource = Resource.layer({ serviceName: "starlight-bot" });
+
+const loggers = [production ? Logger.consoleJson : Logger.consolePretty(), Logger.tracerLogger];
+
 const logging = Layer.mergeAll(
-  Logger.layer([
-    production ? Logger.consoleJson : Logger.consolePretty(),
-    ...(env.otlp === undefined ? [] : [otelSink()]),
-    Logger.tracerLogger,
-  ]),
+  env.otlp === undefined
+    ? Logger.layer(loggers)
+    : Logger.layer([...loggers, OtelLogger.make]).pipe(
+        Layer.provide(OtelLogger.layerLoggerProvider(createOtlpLogProcessor(env.otlp))),
+        Layer.provide(resource),
+      ),
   Layer.succeed(References.MinimumLogLevel)(parseLogLevel(env.LOG_LEVEL ?? (production ? "info" : "debug"))),
 );
 
@@ -121,7 +84,7 @@ const database = Database.layer(env.DATABASE_URL);
 const tracing =
   env.langfuse === undefined && env.otlp === undefined
     ? Layer.empty
-    : OtelTracer.layerGlobal.pipe(Layer.provide(Resource.layer({ serviceName: "starlight-bot" })));
+    : OtelTracer.layerGlobal.pipe(Layer.provide(resource));
 
 const observability = Layer.mergeAll(logging, tracing);
 

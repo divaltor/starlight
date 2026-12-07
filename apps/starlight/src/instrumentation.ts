@@ -12,11 +12,11 @@ import type {
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import { context, metrics, propagation, ROOT_CONTEXT, SpanStatusCode, trace } from "@opentelemetry/api";
 import type { Context, Link, Span } from "@opentelemetry/api";
-import { logs } from "@opentelemetry/api-logs";
 import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
-import { BatchLogRecordProcessor, LoggerProvider } from "@opentelemetry/sdk-logs";
+import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
+import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
 import type { SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
@@ -27,7 +27,6 @@ import type { OpenRouter } from "@/ai/openrouter";
 import type { LangfuseConfig, OtlpConfig } from "@/env";
 
 let provider: NodeTracerProvider | undefined;
-let logProvider: LoggerProvider | undefined;
 let shutdownPromise: Promise<void> | undefined;
 const INSTRUMENTATION_NAME = "starlight-bot";
 const PI_MODEL_REQUEST_SPAN = "pi.ai.request";
@@ -96,22 +95,17 @@ export function initTelemetry(backends: TelemetryConfig): void {
 
   provider = new NodeTracerProvider({ resource, spanProcessors });
   provider.register();
+}
 
-  if (backends.otlp) {
-    logProvider = new LoggerProvider({
-      resource,
-      processors: [
-        // sdk-logs 0.22x takes the exporter inside an options object.
-        new BatchLogRecordProcessor({
-          exporter: new OTLPLogExporter({
-            url: signalEndpoint(backends.otlp.endpoint, "logs"),
-            headers: { ...backends.otlp.headers, "X-Axiom-Dataset": backends.otlp.axiomDatasets.logs },
-          }),
-        }),
-      ],
-    });
-    logs.setGlobalLoggerProvider(logProvider);
-  }
+// Effect's OtelLogger owns the LoggerProvider, so the runtime flushes it on dispose.
+export function createOtlpLogProcessor(otlp: OtlpConfig): LogRecordProcessor {
+  // sdk-logs 0.22x takes the exporter inside an options object.
+  return new BatchLogRecordProcessor({
+    exporter: new OTLPLogExporter({
+      url: signalEndpoint(otlp.endpoint, "logs"),
+      headers: { ...otlp.headers, "X-Axiom-Dataset": otlp.axiomDatasets.logs },
+    }),
+  });
 }
 
 // OTLP/HTTP exporters want the signal path appended; mirrors what SDKs do for
@@ -372,11 +366,7 @@ function setOtelStatus(span: Span, status: SpanStatus): void {
 }
 
 export async function shutdownTelemetry(): Promise<void> {
-  shutdownPromise ??= shutdownProviders();
+  shutdownPromise ??= provider?.shutdown();
 
   await shutdownPromise;
-}
-
-async function shutdownProviders(): Promise<void> {
-  await Promise.all([provider?.shutdown(), logProvider?.shutdown()]);
 }
