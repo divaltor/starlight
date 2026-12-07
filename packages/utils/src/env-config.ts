@@ -15,6 +15,25 @@ export namespace EnvConfig {
     );
   }
 
+  /** BASE_CDN_URL, or the BASE_FRONTEND_URL origin under a `cdn.` subdomain when only the frontend URL is set. */
+  export const cdnUrl = Config.all({
+    cdn: Config.String("BASE_CDN_URL").pipe(Config.withDefault("")),
+    frontend: Config.String("BASE_FRONTEND_URL").pipe(Config.withDefault("")),
+  }).pipe(
+    Config.map((urls) => {
+      if (urls.cdn !== "" || urls.frontend === "") return urls.cdn;
+
+      const frontend = URL.parse(urls.frontend.startsWith("http") ? urls.frontend : `https://${urls.frontend}`);
+
+      if (frontend === null) return "";
+
+      frontend.hostname = `cdn.${frontend.hostname}`;
+
+      // Callers append `/${path}`, so the origin must not end with a slash.
+      return frontend.origin;
+    }),
+  );
+
   /**
    * Comma-separated Telegram user IDs; group/supergroup chats are negative, so
    * a leading "-" is admitted only when allowNegative is set. Reports the exact

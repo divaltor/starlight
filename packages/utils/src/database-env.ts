@@ -2,7 +2,7 @@ import { Config, Effect } from "effect";
 import { EnvConfig } from "./env-config";
 
 const databaseConfig = Config.all({
-  BASE_CDN_URL: Config.String("BASE_CDN_URL").pipe(Config.withDefault("")),
+  BASE_CDN_URL: EnvConfig.cdnUrl,
 
   DATABASE_URL: EnvConfig.url("DATABASE_URL", /^postgresql:$/u),
 

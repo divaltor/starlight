@@ -35,7 +35,7 @@ const envConfig = Config.all({
   WHITELIST_CHAT_IDS: EnvConfig.telegramIds("WHITELIST_CHAT_IDS", { allowNegative: true }),
 
   BASE_FRONTEND_URL: Config.String("BASE_FRONTEND_URL").pipe(Config.withDefault("")),
-  BASE_CDN_URL: Config.String("BASE_CDN_URL").pipe(Config.withDefault("")),
+  BASE_CDN_URL: EnvConfig.cdnUrl,
 });
 
 // bun test sets NODE_ENV=test; unit tests import the full env transitively
