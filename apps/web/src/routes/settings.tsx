@@ -110,35 +110,37 @@ function RouteComponent() {
   return (
     <main className="container mx-auto max-w-2xl px-4 py-10">
       <Card>
-        <CardContent className="space-y-6">
-          {/* Cookie Management Section */}
-          <CookiesSection
-            saveError={saveCookiesMutation.error}
-            deleteError={deleteCookiesMutation.error}
-            isSubmitting={isSubmitting}
-            newCookies={newCookies}
-            onDelete={() => {
-              deleteCookiesMutation.mutate({});
-            }}
-            onSave={(cookies) => {
-              saveCookiesMutation.mutate({ cookies });
-            }}
-            profile={profile}
-            setNewCookies={(cookies) => {
-              setNewCookies(cookies);
-              saveCookiesMutation.reset();
-            }}
-          />
+        <CardContent>
+          <div className="flex flex-col gap-9">
+            {/* Cookie Management Section */}
+            <CookiesSection
+              saveError={saveCookiesMutation.error}
+              deleteError={deleteCookiesMutation.error}
+              isSubmitting={isSubmitting}
+              newCookies={newCookies}
+              onDelete={() => {
+                deleteCookiesMutation.mutate({});
+              }}
+              onSave={(cookies) => {
+                saveCookiesMutation.mutate({ cookies });
+              }}
+              profile={profile}
+              setNewCookies={(cookies) => {
+                setNewCookies(cookies);
+                saveCookiesMutation.reset();
+              }}
+            />
 
-          {/* Profile Visibility Section */}
-          <VisibilitySection
-            error={visibilityMutation.error}
-            disabled={isSubmitting}
-            isPublic={profile.user.isPublic}
-            onToggle={(status) => {
-              visibilityMutation.mutate({ status });
-            }}
-          />
+            {/* Profile Visibility Section */}
+            <VisibilitySection
+              error={visibilityMutation.error}
+              disabled={isSubmitting}
+              isPublic={profile.user.isPublic}
+              onToggle={(status) => {
+                visibilityMutation.mutate({ status });
+              }}
+            />
+          </div>
         </CardContent>
         {/* Profile Block - Shown when public */}
         {profile.user.isPublic && <ProfileLinkBlock username={profile.user.username} />}
@@ -154,23 +156,25 @@ function SettingsPageSkeleton() {
         <h1 className="font-semibold text-2xl text-foreground">Settings</h1>
       </div>
       <Card>
-        <CardHeader className="pb-1">
+        <CardHeader className="mb-1">
           <Skeleton className="h-6 w-32" />
           <Skeleton className="h-4 w-64" />
         </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <Skeleton className="h-4 w-20" />
-              <Skeleton className="h-6 w-16" />
+        <CardContent>
+          <div className="flex flex-col gap-9">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-6 w-16" />
+              </div>
+              <Skeleton className="h-10 w-full" />
             </div>
-            <Skeleton className="h-10 w-full" />
-          </div>
-          <div className="space-y-4">
-            <Skeleton className="h-12 w-full" />
-            <div className="space-y-2">
-              <Skeleton className="h-24 w-full" />
-              <Skeleton className="h-8 w-32" />
+            <div className="space-y-4">
+              <Skeleton className="h-12 w-full" />
+              <div className="space-y-2">
+                <Skeleton className="h-24 w-full" />
+                <Skeleton className="h-8 w-32" />
+              </div>
             </div>
           </div>
         </CardContent>
@@ -183,7 +187,7 @@ function SettingsLoadError({ onRetry }: { onRetry: () => void }) {
   return (
     <main className="container mx-auto max-w-2xl px-4 py-10">
       <Card>
-        <CardContent className="py-8">
+        <CardContent className="my-8">
           <Alert variant="destructive">
             <HugeiconsIcon className="size-4" icon={AlertCircleIcon} />
             <AlertTitle>Failed to load settings</AlertTitle>

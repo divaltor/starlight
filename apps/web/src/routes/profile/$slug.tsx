@@ -13,8 +13,8 @@ const TweetImageGrid = lazy(
 const MASONRY_ITEM_HEIGHT_ESTIMATE = 360;
 const MASONRY_OVERSCAN_BY = 1.25;
 
-const renderMasonryItem = ({ data, width }: { data: TweetData; width: number }) => (
-  <div className="mb-1" style={{ width }}>
+const renderMasonryItem = ({ data }: { data: TweetData }) => (
+  <div className="mb-1">
     <TweetImageGrid tweet={data} />
   </div>
 );

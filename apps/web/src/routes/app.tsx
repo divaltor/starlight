@@ -121,8 +121,8 @@ function TwitterArtViewer() {
     },
   );
 
-  const renderMasonryItem = ({ data, width }: { data: TweetData; width: number }) => (
-    <div className="mb-1" style={{ width }}>
+  const renderMasonryItem = ({ data }: { data: TweetData }) => (
+    <div className="mb-1">
       <TweetImageGrid tweet={data} showActions onDeleteImage={handleDeleteImage} />
     </div>
   );

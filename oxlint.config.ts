@@ -7,11 +7,12 @@ import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
 import jsPlugins, { jsPluginSettings } from "ultracite/oxlint/js-plugins";
 import react from "ultracite/oxlint/react";
+import shadcn from "ultracite/oxlint/shadcn";
 import tanstack from "ultracite/oxlint/tanstack";
 import tanstackJsPlugins from "ultracite/oxlint/tanstack/js-plugins";
 
 export default defineConfig({
-  extends: [core, react, tanstack, jsPlugins, tanstackJsPlugins, antiSlop],
+  extends: [core, react, tanstack, jsPlugins, tanstackJsPlugins, antiSlop, shadcn],
   options: { typeAware: true },
   ignorePatterns: [
     ...(core.ignorePatterns ?? []),
@@ -32,7 +33,7 @@ export default defineConfig({
   ],
   // Re-declared on the root so dependency analyzers (Knip) see the JS
   // plugins; oxlint loads them from the extended presets either way.
-  jsPlugins: jsPlugins.jsPlugins,
+  jsPlugins: [...jsPlugins.jsPlugins, ...shadcn.jsPlugins],
   settings: jsPluginSettings,
   rules: {
     // Full React Doctor coverage (parity with `bunx react-doctor`), so the
@@ -146,6 +147,12 @@ export default defineConfig({
     // and consumers import it by name. Star imports of internal modules are
     // forbidden; apps/web keeps `import * as React` (shadcn/ui convention).
     "import/no-namespace": "error",
+    // shadcn/ui's CardFooter styles itself for a `border-t` divider through
+    // its `[.border-t]:pt-*` hook, so that class is part of its contract.
+    "shadcn/no-restyle": [
+      "error",
+      { allow: ["layout"], contracts: [{ pattern: "^CardFooter$", allow: ["layout", "border-t"] }] },
+    ],
   },
   overrides: [
     {

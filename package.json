@@ -44,6 +44,7 @@
   "dependencies": {},
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",
+    "@shadcn/lint": "0.2.5",
     "@types/bun": "1.4.5",
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-sonarjs": "4.2.3",

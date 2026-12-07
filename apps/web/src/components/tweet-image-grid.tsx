@@ -136,7 +136,7 @@ export function TweetImageGrid({
                 alt={photo.alt}
                 className={`pointer-events-none ${
                   photo.is_nsfw === true ? "blur-sm" : ""
-                } h-auto w-full transition-[scale,filter] duration-250 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:blur-none motion-safe:group-hover:scale-105 dark:brightness-80 dark:contrast-105`}
+                } h-auto w-full transition duration-250 ease-out-strong group-hover:blur-none motion-safe:group-hover:scale-105 dark:brightness-80 dark:contrast-105`}
                 height={photo.height == null || photo.height === 0 ? 400 : photo.height}
                 onLoad={() => {
                   handleImageLoad(photo.id, false);
@@ -171,13 +171,14 @@ export function TweetImageGrid({
                     </div>
                     {showActions && onDeleteImage && (
                       <Button
-                        className="pointer-events-auto relative flex size-6 shrink-0 items-center before:absolute before:-inset-2.5 justify-center rounded-md p-0 text-white hover:bg-white/20 hover:text-destructive"
+                        aria-label="Delete image"
+                        className="pointer-events-auto relative before:absolute before:-inset-2.5"
                         onClick={(e) => {
                           e.stopPropagation();
                           setDeleteConfirm(photo.id);
                         }}
-                        size="sm"
-                        variant="ghost"
+                        size="icon-xs"
+                        variant="overlay"
                       >
                         <HugeiconsIcon className="size-3" icon={Cancel01Icon} />
                       </Button>
@@ -247,7 +248,7 @@ export function TweetImageGrid({
                   alt={item.alt}
                   className={`pointer-events-none ${
                     item.is_nsfw === true ? "blur-sm" : ""
-                  } block h-full w-full object-cover transition-[scale,filter] duration-250 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:blur-none motion-safe:group-hover:scale-105 dark:brightness-80 dark:contrast-105`}
+                  } block h-full w-full object-cover transition duration-250 ease-out-strong group-hover:blur-none motion-safe:group-hover:scale-105 dark:brightness-80 dark:contrast-105`}
                   height={item.height == null || item.height === 0 ? 400 : item.height}
                   onLoad={() => {
                     handleImageLoad(item.id ?? "", false);
@@ -282,13 +283,14 @@ export function TweetImageGrid({
                       </div>
                       {showActions && onDeleteImage && (
                         <Button
-                          className="pointer-events-auto relative flex size-6 shrink-0 items-center before:absolute before:-inset-2.5 justify-center rounded-md p-0 text-white hover:bg-white/20 hover:text-destructive"
+                          aria-label="Delete image"
+                          className="pointer-events-auto relative before:absolute before:-inset-2.5"
                           onClick={(e) => {
                             e.stopPropagation();
                             setDeleteConfirm(item.id ?? "");
                           }}
-                          size="sm"
-                          variant="ghost"
+                          size="icon-xs"
+                          variant="overlay"
                         >
                           <HugeiconsIcon className="size-3" icon={Cancel01Icon} />
                         </Button>

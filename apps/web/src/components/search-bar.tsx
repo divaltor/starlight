@@ -73,20 +73,23 @@ export function SearchBar({ isLoading, onChange, onSearch, value }: SearchBarPro
         open={isOpen && artistQuery.length > 0}
         value={value}
       >
-        <ButtonGroup className="w-full" ref={anchorRef}>
-          <Autocomplete.Input
-            aria-label="Search for images or @artists"
-            placeholder="Search for images or @artist…"
-            render={<Input className="bg-background" />}
-          />
-          <Button aria-label="Search" disabled={isLoading} type="submit">
-            {isLoading ? <Spinner /> : <HugeiconsIcon className="size-4" icon={Search01Icon} />}
-            <span className="hidden sm:inline">Search</span>
-          </Button>
-        </ButtonGroup>
+        {/* The input is transparent; the wrapper keeps it opaque over the floating photos. */}
+        <div className="w-full rounded-md bg-background">
+          <ButtonGroup className="w-full" ref={anchorRef}>
+            <Autocomplete.Input
+              aria-label="Search for images or @artists"
+              placeholder="Search for images or @artist…"
+              render={<Input />}
+            />
+            <Button aria-label="Search" disabled={isLoading} type="submit">
+              {isLoading ? <Spinner /> : <HugeiconsIcon className="size-4" icon={Search01Icon} />}
+              <span className="hidden sm:inline">Search</span>
+            </Button>
+          </ButtonGroup>
+        </div>
         <Autocomplete.Portal>
           <Autocomplete.Positioner anchor={anchorRef} className="isolate z-50" sideOffset={6}>
-            <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-hidden rounded-md bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 transition-[opacity,scale] duration-150 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-95 motion-safe:data-starting-style:scale-95">
+            <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-hidden rounded-md bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 transition duration-150 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-95 motion-safe:data-starting-style:scale-95">
               <Autocomplete.Empty className="py-2 text-center text-muted-foreground text-sm empty:hidden">
                 {isFetchingArtists ? "Searching artists…" : "No artists found"}
               </Autocomplete.Empty>

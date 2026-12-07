@@ -18,8 +18,8 @@ const TweetImageGrid = lazy(
 const MASONRY_ITEM_HEIGHT_ESTIMATE = 360;
 const MASONRY_OVERSCAN_BY = 1.25;
 
-const renderMasonryItem = ({ data, width }: { data: TweetData; width: number }) => (
-  <div className="mb-1" style={{ width }}>
+const renderMasonryItem = ({ data }: { data: TweetData }) => (
+  <div className="mb-1">
     <TweetImageGrid tweet={data} />
   </div>
 );
@@ -213,16 +213,12 @@ function HeroCollage({ isHomeIdle }: { isHomeIdle: boolean }) {
 
           return (
             <div
-              className="pointer-events-auto absolute motion-safe:animate-fade-in opacity-85"
+              className="pointer-events-auto absolute top-(--top) left-(--left) z-1 w-62.5 -translate-1/2 motion-safe:animate-fade-in opacity-85"
               key={tweet.id}
               style={{
-                animationDelay: `${i * 500}ms`,
-                top: `${position.top}%`,
-                left: `${position.left}%`,
-                width: "250px",
-                height: "auto",
-                transform: "translate(-50%, -50%)",
-                zIndex: 1,
+                "--fade-in-delay": `${i * 500}ms`,
+                "--top": `${position.top}%`,
+                "--left": `${position.left}%`,
               }}
             >
               <TweetImageGrid showArtistOnHover tweet={tweet} />
