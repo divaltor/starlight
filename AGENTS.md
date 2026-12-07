@@ -7,7 +7,7 @@
 5. Don't run `test` command unless you change code related to these tests.
 6. Align on pre-existing types from libraries and generated code (Prisma included); use `Pick`, `Omit` and other TypeScript type-helpers instead of recreating the same information, and avoid defensive type-safety checks for scenarios that cannot happen in trusted internal code.
 7. In Grammy handlers, `ctx.<obj>` is guaranteed by middleware; use `ctx.<obj>!` instead of defensive existence checks.
-8. When working on Effect TS code, load the local `effect` skill (`.opencode/skills/effect`); the global `effect-ts` skill remains the portable API reference.
+8. When working on Effect TS code, load the local `effect` skill (`.agents/skills/effect`).
 9. Use structured logging: keep messages stable and put object IDs and dynamic context in log fields (for example, `logger.info({ photoId }, "Photo embeddings generated")`), never interpolate them into the message.
 10. Don't use `git stash` mid-session; other agents or the user can edit files at the same time.
 11. Before writing or proposing tests, read `TESTING.md` and pass its admission gate.
@@ -57,13 +57,13 @@ Optimize the design for the normal flow. If the happy path is 95% of behavior, i
 
 ## Effect TS
 
-Services follow the namespace-wrapped module anatomy in `.opencode/skills/effect/SKILL.md`.
+Services follow the namespace-wrapped module anatomy in `.agents/skills/effect/SKILL.md`.
 
 - Consumers import the namespace by name (`import { Thing } from "@/..."`) and read `Thing.Service`, `Thing.defaultLayer`. Star imports are forbidden (`import/no-namespace`).
 - Bind services while constructing a layer; never nest `(yield* Service).method(...)`.
 - Name workflows `Effect.fn("Module.method")`.
 - Effect tracing is exported by the runtime; use named `Effect.fn` or `Effect.withSpan`, not manual OTel spans inside Effect code.
-- Model expected failures as `Schema.TaggedError` with a `static fromCause(...)` helper.
+- Model expected failures as `Schema.TaggedError`, constructed directly; add a `static fromCause` only when it derives fields.
 - One assembled `ManagedRuntime` per process in `services/runtime.ts`.
 - Keep pure parsing, validation, and option building synchronous; do not return `Effect` from helpers that do no effectful work.
 - Decode untrusted JSON with `Schema` helpers such as `Schema.decodeUnknownOption`, not manual `JSON.parse` wrapped in `Effect.try`.
