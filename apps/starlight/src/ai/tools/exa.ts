@@ -66,11 +66,7 @@ export namespace Exa {
   export class ExaError extends Schema.TaggedError<ExaError>()("ExaError", {
     cause: Schema.optional(Schema.Defect()),
     message: Schema.String,
-  }) {
-    static fromCause(message: string, cause: unknown) {
-      return new ExaError({ cause, message });
-    }
-  }
+  }) {}
 
   export interface Interface {
     readonly fetch: (input: FetchInput, signal?: AbortSignal) => Promise<CallToolResult>;
@@ -106,7 +102,7 @@ export namespace Exa {
                 url: targetUrl,
               },
             }),
-          catch: (cause) => ExaError.fromCause("Failed to connect to Exa MCP", cause),
+          catch: (cause) => new ExaError({ message: "Failed to connect to Exa MCP", cause }),
         }),
         (mcpClient) =>
           Effect.promise(async () => {
@@ -116,7 +112,7 @@ export namespace Exa {
 
       const freeDiscovered = yield* Effect.tryPromise({
         try: async () => await freeClient.tools({ schemas: toolDefinitions }),
-        catch: (cause) => ExaError.fromCause("Failed to load Exa MCP tools", cause),
+        catch: (cause) => new ExaError({ message: "Failed to load Exa MCP tools", cause }),
       });
 
       if (ENABLED_TOOLS.some((name) => freeDiscovered[name]?.execute === undefined)) {
@@ -178,7 +174,9 @@ export namespace Exa {
       });
     }).pipe(
       // Config failures join the service error channel as typed ExaErrors.
-      Effect.catchTag("ConfigError", (cause) => Effect.fail(ExaError.fromCause("Invalid Exa configuration", cause))),
+      Effect.catchTag("ConfigError", (cause) =>
+        Effect.fail(new ExaError({ message: "Invalid Exa configuration", cause })),
+      ),
     ),
   );
 

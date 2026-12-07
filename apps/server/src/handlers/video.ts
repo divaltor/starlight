@@ -423,11 +423,15 @@ async function handleVideoRequest(
   const tweet =
     tweetId === null
       ? null
-      : await runtime.runPromise(TwitterApi.getFxTweet(tweetId, TWEET_TRANSLATION_LANGUAGE)).catch((cause: unknown) => {
-          ctx.logger.warn({ error: cause, tweetId }, "Could not fetch FxTwitter metadata, falling back to yt-dlp");
+      : await runtime
+          .runPromise(
+            TwitterApi.Service.use((twitterApi) => twitterApi.getFxTweet(tweetId, TWEET_TRANSLATION_LANGUAGE)),
+          )
+          .catch((cause: unknown) => {
+            ctx.logger.warn({ error: cause, tweetId }, "Could not fetch FxTwitter metadata, falling back to yt-dlp");
 
-          return null;
-        });
+            return null;
+          });
 
   const apiVideos = [tweet, tweet?.quote].flatMap((item) => item?.media?.videos ?? []);
 
@@ -644,7 +648,9 @@ whitelistedChats.callbackQuery(
     await tryEditReplyMarkup(ctx, createRenderingKeyboard(sourceUrl), videoId);
 
     const tweet = await runtime
-      .runPromise(TwitterApi.getFxTweet(video.tweetId, TWEET_TRANSLATION_LANGUAGE))
+      .runPromise(
+        TwitterApi.Service.use((twitterApi) => twitterApi.getFxTweet(video.tweetId, TWEET_TRANSLATION_LANGUAGE)),
+      )
       .catch((cause: unknown) => {
         ctx.logger.warn({ error: cause, tweetId: video.tweetId, videoId }, "Could not fetch video description");
 

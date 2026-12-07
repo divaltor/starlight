@@ -12,14 +12,7 @@ export namespace EmbeddingsService {
   export class EmbeddingsError extends Schema.TaggedError<EmbeddingsError>()("EmbeddingsError", {
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
-  }) {
-    static fromCause(input: { message: string; cause: unknown }) {
-      return new EmbeddingsError({
-        message: input.message,
-        cause: input.cause,
-      });
-    }
-  }
+  }) {}
 
   const EmbeddingsResponse = Schema.Struct({
     image: Schema.NullOr(Schema.Array(Schema.Number)),
@@ -73,17 +66,18 @@ export namespace EmbeddingsService {
               image,
               tags,
             }),
-            Effect.mapError((error) =>
-              EmbeddingsError.fromCause({
-                message: "Failed to encode request body",
-                cause: error,
-              }),
+            Effect.mapError(
+              (error) =>
+                new EmbeddingsError({
+                  message: "Failed to encode request body",
+                  cause: error,
+                }),
             ),
           );
 
           const response = yield* client.execute(request).pipe(
             Effect.timeout(Duration.millis(EMBEDDINGS_TIMEOUT_MS)),
-            Effect.mapError((error) => EmbeddingsError.fromCause({ message: "API request failed", cause: error })),
+            Effect.mapError((error) => new EmbeddingsError({ message: "API request failed", cause: error })),
           );
 
           const okResponse = yield* HttpClientResponse.filterStatusOk(response).pipe(
@@ -99,11 +93,12 @@ export namespace EmbeddingsService {
           }
 
           const data = yield* HttpClientResponse.schemaBodyJson(EmbeddingsResponse)(okResponse).pipe(
-            Effect.mapError((error) =>
-              EmbeddingsError.fromCause({
-                message: "Failed to parse API response",
-                cause: error,
-              }),
+            Effect.mapError(
+              (error) =>
+                new EmbeddingsError({
+                  message: "Failed to parse API response",
+                  cause: error,
+                }),
             ),
           );
 
@@ -134,17 +129,18 @@ export namespace EmbeddingsService {
               tags: query,
               encoding_mode: "retrieval.query",
             }),
-            Effect.mapError((error) =>
-              EmbeddingsError.fromCause({
-                message: "Failed to encode request body",
-                cause: error,
-              }),
+            Effect.mapError(
+              (error) =>
+                new EmbeddingsError({
+                  message: "Failed to encode request body",
+                  cause: error,
+                }),
             ),
           );
 
           const response = yield* client.execute(request).pipe(
             Effect.timeout(Duration.millis(QUERY_EMBEDDINGS_TIMEOUT_MS)),
-            Effect.mapError((error) => EmbeddingsError.fromCause({ message: "API request failed", cause: error })),
+            Effect.mapError((error) => new EmbeddingsError({ message: "API request failed", cause: error })),
           );
 
           const okResponse = yield* HttpClientResponse.filterStatusOk(response).pipe(
@@ -158,11 +154,12 @@ export namespace EmbeddingsService {
           }
 
           const data = yield* HttpClientResponse.schemaBodyJson(TextEmbeddingsResponse)(okResponse).pipe(
-            Effect.mapError((error) =>
-              EmbeddingsError.fromCause({
-                message: "Failed to parse API response",
-                cause: error,
-              }),
+            Effect.mapError(
+              (error) =>
+                new EmbeddingsError({
+                  message: "Failed to parse API response",
+                  cause: error,
+                }),
             ),
           );
 

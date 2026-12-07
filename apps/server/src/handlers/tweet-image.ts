@@ -75,7 +75,10 @@ composer
     }
 
     try {
-      const tweet = await runtime.runPromise(TwitterApi.getFxTweet(tweetId, TWEET_TRANSLATION_LANGUAGE));
+      const tweet = await runtime.runPromise(
+        TwitterApi.Service.use((twitterApi) => twitterApi.getFxTweet(tweetId, TWEET_TRANSLATION_LANGUAGE)),
+      );
+
       const tweetData = await runtime.runPromise(prepareTweetData(tweetId, tweet ?? undefined));
       const hasVideo = findEmbeddableVideo(tweetData) !== null;
 

@@ -45,11 +45,7 @@ export namespace Twitter {
   export class TwitterError extends Schema.TaggedError<TwitterError>()("TwitterError", {
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
-  }) {
-    static fromCause(input: { message: string; cause: unknown }) {
-      return new TwitterError(input);
-    }
-  }
+  }) {}
 
   export interface Interface {
     readonly read: (url: string) => Effect.Effect<Thread, TwitterError>;
@@ -68,7 +64,7 @@ export namespace Twitter {
           Effect.flatMap((response) => response.json),
           Effect.flatMap(Schema.decodeUnknownEffect(responseSchema)),
           Effect.timeout(FETCH_TIMEOUT_MS),
-          Effect.mapError((cause) => TwitterError.fromCause({ message: "Failed to read post from FxTwitter", cause })),
+          Effect.mapError((cause) => new TwitterError({ message: "Failed to read post from FxTwitter", cause })),
         );
 
         if (data.code !== 200 || !data.tweet) {

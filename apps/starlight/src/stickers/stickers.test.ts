@@ -410,7 +410,7 @@ test("test_add_manual_set_validates_canonicalizes_promotes_and_surfaces_errors",
       ...memory.store,
       addManualSet: (chatId, setName) =>
         failSave
-          ? Effect.fail(Stickers.StickersError.fromCause("db down", new Error("db down")))
+          ? Effect.fail(new Stickers.StickersError({ message: "db down", cause: new Error("db down") }))
           : memory.store.addManualSet(chatId, setName),
     },
     telegramApi: {

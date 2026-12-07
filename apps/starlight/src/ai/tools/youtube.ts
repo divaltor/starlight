@@ -26,11 +26,7 @@ export namespace Youtube {
   export class YoutubeError extends Schema.TaggedError<YoutubeError>()("YoutubeError", {
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
-  }) {
-    static fromCause(input: { message: string; cause: unknown }) {
-      return new YoutubeError(input);
-    }
-  }
+  }) {}
 
   export interface Transcript {
     readonly author: string;
@@ -140,7 +136,7 @@ export namespace Youtube {
         Effect.mapError((cause) =>
           cause instanceof YoutubeError
             ? cause
-            : YoutubeError.fromCause({ cause, message: "Timed out fetching the YouTube transcript" }),
+            : new YoutubeError({ cause, message: "Timed out fetching the YouTube transcript" }),
         ),
       );
 
@@ -196,7 +192,7 @@ export namespace Youtube {
       return new YoutubeError({ message: "Expected a YouTube video URL" });
     }
 
-    return YoutubeError.fromCause({ cause, message: "Failed to fetch the YouTube transcript" });
+    return new YoutubeError({ cause, message: "Failed to fetch the YouTube transcript" });
   }
 
   function formatTimestamp(offset: number): string {

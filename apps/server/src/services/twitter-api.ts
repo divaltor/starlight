@@ -14,14 +14,7 @@ export namespace TwitterApi {
   export class TwitterApiError extends Schema.TaggedError<TwitterApiError>()("TwitterApiError", {
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
-  }) {
-    static fromCause(input: { message: string; cause: unknown }) {
-      return new TwitterApiError({
-        message: input.message,
-        cause: input.cause,
-      });
-    }
-  }
+  }) {}
 
   export interface Interface {
     readonly getTweet: (tweetId: string, cookies: Cookies) => Effect.Effect<Tweet | null, TwitterApiError>;
@@ -39,20 +32,11 @@ export namespace TwitterApi {
         return await scraper.getTweet(tweetId);
       },
       catch: (error) =>
-        TwitterApiError.fromCause({
+        new TwitterApiError({
           message: "Failed to fetch tweet from X",
           cause: error,
         }),
     });
-  });
-
-  export const getFxTweet = Effect.fn("TwitterApi.getFxTweet")(function* getFxTweet(
-    tweetId: string,
-    translateTo?: string,
-  ) {
-    const twitterApi = yield* Service;
-
-    return yield* twitterApi.getFxTweet(tweetId, translateTo);
   });
 
   export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.effect(
@@ -78,11 +62,12 @@ export namespace TwitterApi {
           )
           .pipe(
             Effect.timeout(Duration.millis(FETCH_TIMEOUT_MS)),
-            Effect.mapError((error) =>
-              TwitterApiError.fromCause({
-                message: "Failed to fetch tweet from FxTwitter",
-                cause: error,
-              }),
+            Effect.mapError(
+              (error) =>
+                new TwitterApiError({
+                  message: "Failed to fetch tweet from FxTwitter",
+                  cause: error,
+                }),
             ),
           );
 
@@ -96,24 +81,8 @@ export namespace TwitterApi {
           return null;
         }
 
-        const raw = yield* okResponse.json.pipe(
-          Effect.mapError((error) =>
-            TwitterApiError.fromCause({
-              message: "Failed to read FxTwitter response body",
-              cause: error,
-            }),
-          ),
-        );
-
-        const decoded = Schema.decodeUnknownEffect(FxEmbedResponseSchema)(raw);
-
-        const data = yield* decoded.pipe(
-          Effect.mapError((error) =>
-            TwitterApiError.fromCause({
-              message: "Failed to parse FxTwitter response",
-              cause: error,
-            }),
-          ),
+        const data = yield* HttpClientResponse.schemaBodyJson(FxEmbedResponseSchema)(okResponse).pipe(
+          Effect.mapError((cause) => new TwitterApiError({ message: "Failed to parse FxTwitter response", cause })),
         );
 
         if (data.code !== 200 || !data.tweet) {
