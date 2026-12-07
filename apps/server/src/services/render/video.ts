@@ -1,7 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import sharp from "sharp";
-import tmp from "tmp";
 import { logger } from "@/logger";
 
 export interface RenderVideoResult {
@@ -226,13 +227,13 @@ export async function compositeTweetVideos<Key extends string>(
   const scaleH = rawScaleH + (rawScaleH % 2);
 
   const probe = await probeVideo(params.videoPath);
-  const tempDir = tmp.dirSync({ unsafeCleanup: true });
+  const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
   try {
     const filePairs = await Promise.all(
       prepared.map(async (item, index) => {
-        const overlayPath = path.join(tempDir.name, `overlay-${index}.png`);
-        const outputPath = path.join(tempDir.name, `output-${index}.mp4`);
+        const overlayPath = path.join(tempDir, `overlay-${index}.png`);
+        const outputPath = path.join(tempDir, `output-${index}.mp4`);
         await Bun.write(overlayPath, item.overlayPng);
 
         return { ...item, index, outputPath, overlayPath };
@@ -333,7 +334,7 @@ export async function compositeTweetVideos<Key extends string>(
         let thumbnail: Buffer;
 
         if (item.variant.thumbnailFailed) {
-          const framePath = path.join(tempDir.name, `thumb-${item.index}.png`);
+          const framePath = path.join(tempDir, `thumb-${item.index}.png`);
           await runProcess(
             ["ffmpeg", "-y", "-v", "error", "-i", item.outputPath, "-frames:v", "1", framePath],
             FFPROBE_TIMEOUT_MS,
@@ -372,6 +373,6 @@ export async function compositeTweetVideos<Key extends string>(
 
     return new Map(entries);
   } finally {
-    tempDir.removeCallback();
+    await rm(tempDir, { force: true, recursive: true });
   }
 }

@@ -1,7 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { cleanupTweetText, extractTweetId, prisma } from "@starlight/utils";
 import { Option, Schema } from "effect";
 import { Composer, GrammyError, InlineKeyboard, InputFile } from "grammy";
-import tmp from "tmp";
 import env from "@/env";
 import { bot } from "@/bot";
 import type { FxEmbedTweet, FxEmbedVideo } from "@/services/fxembed/types";
@@ -439,7 +441,7 @@ async function handleVideoRequest(
     return;
   }
 
-  const tempDir = tmp.dirSync({ unsafeCleanup: true });
+  const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
   try {
     const outcome = await downloadFreshVideos({
@@ -447,7 +449,7 @@ async function handleVideoRequest(
       ctx,
       link,
       messageThreadId,
-      tempDirName: tempDir.name,
+      tempDirName: tempDir,
     });
 
     switch (outcome.status) {
@@ -490,7 +492,7 @@ async function handleVideoRequest(
       videos: outcome.videos,
     });
   } finally {
-    tempDir.removeCallback();
+    await rm(tempDir, { force: true, recursive: true });
   }
 }
 

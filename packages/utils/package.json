@@ -26,7 +26,6 @@
     "@prisma/client": "catalog:",
     "@t3-oss/env-core": "0.13.11",
     "dotenv": "18.0.10",
-    "ky": "catalog:",
     "prisma": "catalog:",
     "prisma-json-types-generator": "catalog:",
     "sqids": "0.3.0",

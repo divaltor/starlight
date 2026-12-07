@@ -1,11 +1,11 @@
-import { truncate } from "node:fs/promises";
+import { mkdtemp, rm, truncate } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { prisma } from "@starlight/utils";
 import { Bot, HttpError } from "grammy";
 import { http, HttpResponse, passthrough } from "msw";
 import sharp from "sharp";
-import tmp from "tmp";
 import videoHandler from "@/handlers/video";
 import { logger } from "@/logger";
 import { runtime } from "@/services/runtime";
@@ -207,10 +207,10 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
     port: 0,
   });
 
-  const tempDir = tmp.dirSync({ unsafeCleanup: true });
+  const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
   try {
-    const oversizedPath = path.join(tempDir.name, "oversized.mp4");
+    const oversizedPath = path.join(tempDir, "oversized.mp4");
     // Sparse 51 MB file so Bun.file(oversizedPath).size > 50 MB without allocating 51 MB of RAM.
     await Bun.write(oversizedPath, "");
     await truncate(oversizedPath, 51 * 1024 * 1024);
@@ -295,7 +295,7 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
       },
     ]);
   } finally {
-    tempDir.removeCallback();
+    await rm(tempDir, { force: true, recursive: true });
     await server.stop(true);
   }
 });

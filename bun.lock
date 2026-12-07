@@ -46,7 +46,6 @@
         "pino-pretty": "13.2.0",
         "sharp": "0.35.6",
         "takumi-js": "2.22.1",
-        "tmp": "0.2.7",
         "tough-cookie": "6.1.0",
         "user-agents": "2.1.267",
         "youtube-dl-exec": "3.1.20",
@@ -55,7 +54,6 @@
       "devDependencies": {
         "@mswjs/interceptors": "0.45.15",
         "@types/bun": "1.4.5",
-        "@types/tmp": "0.2.6",
         "msw": "3.0.9",
         "tsdown": "catalog:",
       },
@@ -93,7 +91,6 @@
         "@opentelemetry/semantic-conventions": "1.45.0",
         "@prisma/adapter-pg": "catalog:",
         "@starlight/utils": "workspace:*",
-        "@t3-oss/env-core": "0.13.11",
         "@vectorize-io/hindsight-client": "1.3.1",
         "ai": "7.0.132",
         "effect": "4.2.1",
@@ -129,7 +126,6 @@
         "@orpc/tanstack-query": "1.17.3",
         "@starlight/api": "workspace:*",
         "@starlight/utils": "workspace:*",
-        "@t3-oss/env-core": "0.13.11",
         "@tanstack/react-query": "5.108.6",
         "@tanstack/react-router": "1.171.0",
         "@tanstack/react-start": "1.170.1",
@@ -173,7 +169,6 @@
         "@orpc/server": "catalog:",
         "@starlight/crypto": "workspace:*",
         "@starlight/utils": "workspace:*",
-        "@t3-oss/env-core": "0.13.11",
         "@telegram-apps/init-data-node": "2.0.10",
         "date-fns": "4.4.0",
         "effect": "4.2.1",
@@ -207,7 +202,6 @@
         "@prisma/client": "catalog:",
         "@t3-oss/env-core": "0.13.11",
         "dotenv": "18.0.10",
-        "ky": "catalog:",
         "prisma": "catalog:",
         "prisma-json-types-generator": "catalog:",
         "sqids": "0.3.0",
@@ -238,7 +232,6 @@
     "@prisma/client": "7.10.1",
     "@prisma/instrumentation": "^7.10.1",
     "grammy": "1.48.0",
-    "ky": "2.2.0",
     "prisma": "7.10.1",
     "prisma-json-types-generator": "6.0.1",
     "tsdown": "0.23.8",
@@ -1447,8 +1440,6 @@
 
     "@types/set-cookie-parser": ["@types/set-cookie-parser@2.4.10", "", { "dependencies": { "@types/node": "*" } }, "sha512-GGmQVGpQWUe5qglJozEjZV/5dyxbOOZ0LHe/lqyWssB88Y4svNfst0uqBVscdDeIKl5Jy5+aPSvy7mI9tYRguw=="],
 
-    "@types/tmp": ["@types/tmp@0.2.6", "", {}, "sha512-chhaNf2oKHlRkDGt+tiKE2Z5aJ6qalm7Z9rlLdBwmOiAAf09YQvvoLXjWK4HWPF1xU/fqvMgfNfpVoBscA/tKA=="],
-
     "@types/ws": ["@types/ws@8.18.2", "", { "dependencies": { "@types/node": "*" } }, "sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=="],
 
     "@typescript-eslint/scope-manager": ["@typescript-eslint/scope-manager@8.72.0", "", { "dependencies": { "@typescript-eslint/types": "8.72.0", "@typescript-eslint/visitor-keys": "8.72.0" } }, "sha512-JewPyJOYcXBSAS7PIgufscHOwZqhTGyBRiQJhhuDln66tMchxvvt7nJ90JKKIoOelmdHA3kAQbm9cEUHc4JSEA=="],
@@ -2287,8 +2278,6 @@
 
     "knitwork": ["knitwork@1.3.0", "", {}, "sha512-4LqMNoONzR43B1W0ek0fhXMsDNW/zxa1NdFAVMY+k28pgZLovR4G3PB5MrpTxCy1QaZCqNoiaKPr5w5qZHfSNw=="],
 
-    "ky": ["ky@2.2.0", "", {}, "sha512-4+B63kyZt+Y8snQiUGydK1vgY9xYQJZEh9K/nIAIEts+gYJzy1EiAw3BbK8xpWRuWUpN70SNCMjqRGTm75xxIA=="],
-
     "language-subtag-registry": ["language-subtag-registry@0.3.23", "", {}, "sha512-0K65Lea881pHotoGEa5gDlMxt3pctLi2RplBb7Ezh4rRdLEOtgi7n4EwK9lamnUCkKBqaeKRVebTq6BAxSkpXQ=="],
 
     "language-tags": ["language-tags@1.0.9", "", { "dependencies": { "language-subtag-registry": "^0.3.20" } }, "sha512-MbjN408fEndfiQXbFQ1vnd+1NoLDsnQW41410oQBXiyXDMYH5z505juWa4KUE1LqxRC7DgOgZDbKLxHIwm27hA=="],
@@ -2900,8 +2889,6 @@
     "tldts": ["tldts@7.4.19", "", { "dependencies": { "tldts-core": "^7.4.19" }, "bin": { "tldts": "bin/cli.js" } }, "sha512-48dH6aSpQnpbzDUc4vIQZ1VjB8tkK+e8c1yx05/SZK+rkssgjEOlxDd/yU8/a4vGYQ9vRgJr9dwMq9TJ0b3X2Q=="],
 
     "tldts-core": ["tldts-core@7.4.19", "", {}, "sha512-goNXV6Ho9TIOfpJZanTd6CKG5DyYgYAL+k+22T0SLh8l6+KHIfBUPFuePuSZv05UttIaaLmI9tb7TmGIdK5AkQ=="],
-
-    "tmp": ["tmp@0.2.7", "", {}, "sha512-e0votIpp4Uo2AJYSzVHV6xCcawuiez3DzqDAbrTc3YxBkplN6e+dM13ZeIcZnDg/QpSuU2zfZ3rzwY8ukEnaXw=="],
 
     "to-regex-range": ["to-regex-range@5.0.1", "", { "dependencies": { "is-number": "^7.0.0" } }, "sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ=="],
 

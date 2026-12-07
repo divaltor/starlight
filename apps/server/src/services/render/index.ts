@@ -1,5 +1,4 @@
 import { logger } from "@/logger";
-import { http } from "@starlight/utils/http";
 import path from "node:path";
 import sharp from "sharp";
 import type { Node } from "takumi-js";
@@ -172,9 +171,8 @@ async function prefetchImages(urls: Iterable<string>): Promise<Map<string, Uint8
 
 async function prefetchImage(url: string, attempt = 1): Promise<readonly [string, Uint8Array] | null> {
   try {
-    // Abort signal bounds headers AND body; ky's `timeout` alone only
-    // covers time-to-headers, so arrayBuffer() could hang on a stalled stream.
-    const response = await http(url, {
+    // The abort signal also bounds the body, so arrayBuffer() cannot hang on a stalled stream.
+    const response = await fetch(url, {
       signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
     });
 

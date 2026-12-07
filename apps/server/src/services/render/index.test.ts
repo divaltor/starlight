@@ -1,7 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import sharp from "sharp";
-import tmp from "tmp";
 
 test("falls back when an image URL returns invalid bytes", async () => {
   const { renderTweetImage } = await import("@/services/render");
@@ -203,12 +204,12 @@ test.each(["main", "quote"] as const)(
       fetch: () => new Response(blue, { headers: { "content-type": "image/jpeg" } }),
     });
 
-    const tempDir = tmp.dirSync({ unsafeCleanup: true });
+    const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
     try {
-      const sourcePath = path.join(tempDir.name, "source.mp4");
-      const outPath = path.join(tempDir.name, "out.mp4");
-      const framePath = path.join(tempDir.name, "frame.png");
+      const sourcePath = path.join(tempDir, "source.mp4");
+      const outPath = path.join(tempDir, "out.mp4");
+      const framePath = path.join(tempDir, "frame.png");
 
       const gen = Bun.spawnSync([
         "ffmpeg",
@@ -292,7 +293,7 @@ test.each(["main", "quote"] as const)(
       expect(data[centerOffset + 1]!).toBeGreaterThan(180);
       expect(data[centerOffset + 2]!).toBeLessThan(80);
     } finally {
-      tempDir.removeCallback();
+      await rm(tempDir, { force: true, recursive: true });
       await server.stop(true);
     }
   },
@@ -311,10 +312,10 @@ test("test_renders_light_and_dark_video_themes_in_single_pass", async () => {
     fetch: () => new Response(blue, { headers: { "content-type": "image/jpeg" } }),
   });
 
-  const tempDir = tmp.dirSync({ unsafeCleanup: true });
+  const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
   try {
-    const sourcePath = path.join(tempDir.name, "source.mp4");
+    const sourcePath = path.join(tempDir, "source.mp4");
 
     const gen = Bun.spawnSync([
       "ffmpeg",
@@ -353,10 +354,10 @@ test("test_renders_light_and_dark_video_themes_in_single_pass", async () => {
     expect(light.width).toBe(dark.width);
     expect(light.height).toBe(dark.height);
 
-    const lightOut = path.join(tempDir.name, "light.mp4");
-    const darkOut = path.join(tempDir.name, "dark.mp4");
-    const lightFramePath = path.join(tempDir.name, "light.png");
-    const darkFramePath = path.join(tempDir.name, "dark.png");
+    const lightOut = path.join(tempDir, "light.mp4");
+    const darkOut = path.join(tempDir, "dark.mp4");
+    const lightFramePath = path.join(tempDir, "light.png");
+    const darkFramePath = path.join(tempDir, "dark.png");
 
     await Promise.all([Bun.write(lightOut, light.buffer), Bun.write(darkOut, dark.buffer)]);
     expect(
@@ -374,7 +375,7 @@ test("test_renders_light_and_dark_video_themes_in_single_pass", async () => {
     expect(lightTop[0]!).toBeGreaterThan(220);
     expect(darkTop[0]!).toBeLessThan(40);
   } finally {
-    tempDir.removeCallback();
+    await rm(tempDir, { force: true, recursive: true });
     await server.stop(true);
   }
 });

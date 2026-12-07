@@ -1,5 +1,4 @@
 import { Prisma, prisma } from "@starlight/utils";
-import { http } from "@starlight/utils/http";
 import { Queue, Worker } from "bullmq";
 import { Schema } from "effect";
 import env from "@/env";
@@ -9,10 +8,10 @@ import { PhotoJobData } from "@/queue/photo-job";
 import { redis } from "@/storage";
 import { Classification } from "@/types";
 
-// Bounds the classification request including the response body (ky's
-// `timeout` only covers time-to-headers), so a stalled ML service fails the
-// job for retry instead of hanging the worker. Must exceed the ML service's
-// 25s image-download timeout, or the service keeps downloading after we retry.
+// Bounds the classification request including the response body, so a
+// stalled ML service fails the job for retry instead of hanging the worker.
+// Must exceed the ML service's 25s image-download timeout, or the service
+// keeps downloading after we retry.
 const CLASSIFICATION_TIMEOUT_MS = 30_000;
 
 const ClassifyResponse = Schema.Struct({
@@ -94,10 +93,10 @@ export const classificationWorker = new Worker<PhotoJobData>(
     };
 
     try {
-      response = await http(new URL("/v1/classify", env.ML_BASE_URL).toString(), {
-        method: "post",
+      response = await fetch(new URL("/v1/classify", env.ML_BASE_URL), {
+        method: "POST",
         headers,
-        json: { image: photo.s3Url, include_embeddings: env.ENABLE_EMBEDDINGS },
+        body: JSON.stringify({ image: photo.s3Url, include_embeddings: env.ENABLE_EMBEDDINGS }),
         signal: AbortSignal.timeout(CLASSIFICATION_TIMEOUT_MS),
       });
     } catch (error) {

@@ -1,5 +1,4 @@
 import { prisma } from "@starlight/utils";
-import { http } from "@starlight/utils/http";
 import type { Tweet } from "@the-convocation/twitter-scraper";
 import { Queue, Worker } from "bullmq";
 import UserAgent from "user-agents";
@@ -15,9 +14,8 @@ export interface ImageCollectorJobData {
   userId: string;
 }
 
-// Bounds the photo download including the response body (ky's `timeout` only
-// covers time-to-headers), so a stalled CDN stream fails the job for retry
-// instead of hanging the worker.
+// Bounds the photo download including the response body, so a stalled CDN
+// stream fails the job for retry instead of hanging the worker.
 const PHOTO_DOWNLOAD_TIMEOUT_MS = 30_000;
 
 export const imagesQueue = new Queue<ImageCollectorJobData>("images-collector", {
@@ -85,7 +83,7 @@ export const imagesWorker = new Worker<ImageCollectorJobData>(
         continue;
       }
 
-      const response = await http(photo.originalUrl, {
+      const response = await fetch(photo.originalUrl, {
         headers: {
           "User-Agent": userAgent.toString(),
         },

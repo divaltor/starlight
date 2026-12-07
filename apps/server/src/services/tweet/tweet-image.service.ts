@@ -1,6 +1,8 @@
-import { http } from "@starlight/utils/http";
-import { Effect, Option, Schema } from "effect";
-import tmp from "tmp";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Duration, Effect, Option, Schema } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { findEmbeddableVideo, renderTweetImage, renderTweetVideoThemes, SCALE_FACTOR } from "@/services/render";
 import type { RenderResult, RenderVideoResult, TweetData } from "@/services/render";
 import { LAYOUT } from "@/services/render/layout";
@@ -77,29 +79,22 @@ const getMosaicDimensions = Effect.fn("getMosaicDimensions")(function* getMosaic
     return { width: mosaic.width!, height: mosaic.height! };
   }
 
-  return yield* Effect.tryPromise({
-    try: async () => {
-      // Abort signal bounds headers AND body; ky's `timeout` alone only
-      // covers time-to-headers, so arrayBuffer() could hang on a stalled stream.
-      const response = await http(mosaic.formats.jpeg, {
-        signal: AbortSignal.timeout(MOSAIC_METADATA_TIMEOUT_MS),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch mosaic: ${response.status}`);
-      }
-
-      const buffer = Buffer.from(await response.arrayBuffer());
-      const metadata = await new Bun.Image(buffer).metadata();
-
-      if (!metadata.width || !metadata.height) {
-        throw new Error("Missing metadata");
-      }
-
-      return { width: metadata.width, height: metadata.height };
-    },
-    catch: (cause) => new TweetMediaError({ cause, message: "Failed to read mosaic dimensions" }),
-  }).pipe(
+  return yield* HttpClient.get(mosaic.formats.jpeg).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.arrayBuffer),
+    // Covers the body read too, so a stalled CDN stream cannot hang the render.
+    Effect.timeout(Duration.millis(MOSAIC_METADATA_TIMEOUT_MS)),
+    Effect.flatMap((buffer) =>
+      Effect.tryPromise({
+        try: async () => await new Bun.Image(Buffer.from(buffer)).metadata(),
+        catch: (cause) => new TweetMediaError({ cause, message: "Failed to read mosaic dimensions" }),
+      }),
+    ),
+    Effect.flatMap((metadata) =>
+      metadata.width && metadata.height
+        ? Effect.succeed({ width: metadata.width, height: metadata.height })
+        : Effect.fail(new TweetMediaError({ message: "Missing mosaic metadata" })),
+    ),
     Effect.tapError((error) =>
       Effect.logWarning("Failed to read mosaic dimensions", {
         error,
@@ -140,7 +135,10 @@ const mapMediaData = Effect.fn("mapMediaData")(function* mapMediaData(media: FxE
   } satisfies TweetData["media"];
 });
 
-function buildTweetData(tweet: FxEmbedTweet, replyingTo?: string): Effect.Effect<TweetData> {
+function buildTweetData(
+  tweet: FxEmbedTweet,
+  replyingTo?: string,
+): Effect.Effect<TweetData, never, HttpClient.HttpClient> {
   return Effect.gen(function* () {
     const media = yield* mapMediaData(tweet.media);
     const translation = tweet.translation?.source_lang === "ru" ? null : tweet.translation;
@@ -179,7 +177,7 @@ function fetchReplyChain(
   tweetId: string,
   depth = 0,
   childReplyingTo?: string,
-): Effect.Effect<ReplyChainResult, TwitterApi.TwitterApiError, TwitterApi.Service> {
+): Effect.Effect<ReplyChainResult, TwitterApi.TwitterApiError, HttpClient.HttpClient | TwitterApi.Service> {
   return Effect.gen(function* () {
     if (depth >= MAX_REPLY_CHAIN_DEPTH) {
       return { chain: [], hasMore: true };
@@ -492,10 +490,10 @@ function startRenderBothThemes(
         : fetchedTweet?.quote?.media?.videos?.at(0)?.url;
 
     const renderPromise = (async (): Promise<Map<Theme, RenderVideoResult>> => {
-      const tempDir = tmp.dirSync({ unsafeCleanup: true });
+      const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
       try {
-        const sourcePath = await downloadSourceVideo(videoUrl, fallbackUrl, tempDir.name);
+        const sourcePath = await downloadSourceVideo(videoUrl, fallbackUrl, tempDir);
         const videos = await renderTweetVideoThemes(tweetData, sourcePath, ALL_THEMES);
 
         await Promise.all(
@@ -516,7 +514,7 @@ function startRenderBothThemes(
 
         return videos;
       } finally {
-        tempDir.removeCallback();
+        await rm(tempDir, { force: true, recursive: true });
       }
     })();
 

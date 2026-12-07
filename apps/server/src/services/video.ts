@@ -1,5 +1,4 @@
 import path from "node:path";
-import { http } from "@starlight/utils/http";
 import { Schema } from "effect";
 import { create } from "youtube-dl-exec";
 import env from "@/env";
@@ -57,9 +56,8 @@ export async function downloadVideoFromUrl(
 
   logger.debug({ url }, "Downloading video directly from URL");
 
-  // ky's `timeout` only bounds time-to-headers; the abort signal also bounds
-  // the response body so Bun.write cannot hang on a stalled CDN stream.
-  const response = await http(url, {
+  // The abort signal also bounds the response body so Bun.write cannot hang on a stalled CDN stream.
+  const response = await fetch(url, {
     signal: AbortSignal.timeout(VIDEO_DOWNLOAD_TIMEOUT_MS),
   });
 

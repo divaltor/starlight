@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
+import { FetchHttpClient } from "effect/http";
 import { FxEmbedCard, FxEmbedTranslation, FxEmbedTweet } from "@/services/fxembed/types";
 import { prepareTweetData, selectBestVideoUrl } from "@/services/tweet/tweet-image.service";
 import { TwitterApi } from "@/services/twitter-api";
@@ -46,6 +47,7 @@ test("test_preserves_russian_text_in_main_quotes_and_replies_while_translating_o
         getTweet: () => Effect.succeed(null),
         getFxTweet: (id) => Effect.succeed(id === "1" ? tweet : parent),
       }),
+      Effect.provide(FetchHttpClient.layer),
     ),
   );
 
@@ -87,6 +89,7 @@ test("test_renders_the_classified_tweet_without_refetching_it", async () => {
               )
             : Effect.fail(new TwitterApi.TwitterApiError({ message: "Main tweet must not be refetched" })),
       }),
+      Effect.provide(FetchHttpClient.layer),
     ),
   );
 
@@ -125,6 +128,7 @@ test.each([
         getTweet: () => Effect.succeed(null),
         getFxTweet: () => Effect.succeed(null),
       }),
+      Effect.provide(FetchHttpClient.layer),
     ),
   );
 
