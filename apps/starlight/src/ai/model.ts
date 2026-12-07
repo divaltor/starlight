@@ -374,9 +374,9 @@ export namespace Model {
         ...message.media.map((item) =>
           item.mimeType.startsWith("image/")
             ? {
-                image: item.bytes,
+                data: item.bytes,
                 mediaType: item.mimeType,
-                type: "image" as const,
+                type: "file" as const,
               }
             : {
                 data: item.bytes,

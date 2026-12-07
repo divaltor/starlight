@@ -71,6 +71,8 @@ function createMemoryStore() {
           useCount: row.useCount,
         })),
       ),
+    missingEmbeddings: (fileUniqueIds) =>
+      Effect.sync(() => fileUniqueIds.filter((id) => captions.has(id) && !embeddings.has(id))),
     readCaptions: (fileUniqueIds) =>
       Effect.sync(() => {
         const result = new Map<string, string>();
@@ -79,18 +81,6 @@ function createMemoryStore() {
           const caption = captions.get(id);
 
           if (caption !== undefined) result.set(id, caption);
-        }
-
-        return result;
-      }),
-    readEmbeddings: (fileUniqueIds) =>
-      Effect.sync(() => {
-        const result = new Map<string, readonly number[]>();
-
-        for (const id of fileUniqueIds) {
-          const vector = embeddings.get(id);
-
-          if (vector !== undefined) result.set(id, vector);
         }
 
         return result;
@@ -128,6 +118,25 @@ function createMemoryStore() {
         for (const [id, vector] of entries.entries()) {
           embeddings.set(id, vector);
         }
+      }),
+    searchByEmbedding: (fileUniqueIds, queryVector, limit) =>
+      Effect.sync(() => {
+        const scored: { id: string; score: number }[] = [];
+
+        for (const id of fileUniqueIds) {
+          const vector = embeddings.get(id);
+
+          if (vector === undefined) continue;
+          let dot = 0;
+
+          for (const [index, value] of queryVector.entries()) dot += value * (vector[index] ?? 0);
+          scored.push({ id, score: dot });
+        }
+
+        return scored
+          .toSorted((left, right) => right.score - left.score)
+          .slice(0, limit)
+          .map((entry) => entry.id);
       }),
     syncNativeSet: (chatId, setName) =>
       Effect.sync(() => {
