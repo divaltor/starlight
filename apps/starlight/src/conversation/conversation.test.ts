@@ -120,6 +120,7 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
         }),
         Layer.succeed(Model.Service)({ generate: () => Effect.die(new Error("unexpected generation")) }),
         Layer.succeed(Stickers.Service)({
+          addManualSet: () => Effect.succeed({ setName: "unused", status: "not_found" }),
           catalog: () => Effect.succeed([]),
           chatSets: () => Effect.succeed([]),
           recordAppearance: () => Effect.void,

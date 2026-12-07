@@ -6,6 +6,7 @@ import chatMemberHandler from "@/handlers/chat-member";
 import guestMessageHandler from "@/handlers/guest-message";
 import messageHandler from "@/handlers/message";
 import startHandler from "@/handlers/start";
+import { StickersHandler } from "@/handlers/stickers";
 import topicCreatedHandler from "@/handlers/topic-created";
 import { createUpdateTracer, initTelemetry, shutdownTelemetry } from "@/instrumentation";
 import premiumAccess from "@/middlewares/premium-access";
@@ -48,11 +49,24 @@ boundary.use(premiumAccess);
 
 boundary.use(startHandler);
 
+boundary.use(StickersHandler.create(async (effect) => await runtime.runPromise(effect)));
+
 boundary.use(guestMessageHandler);
 
 boundary.use(topicCreatedHandler);
 
 await bot.init();
+
+await bot.api
+  .setMyCommands(StickersHandler.GROUP_ADMIN_COMMANDS, { scope: { type: "all_chat_administrators" } })
+  .catch(async (cause: unknown) => {
+    await runtime.runPromise(
+      pipe(
+        Effect.logWarning("Failed to register group administrator bot commands"),
+        Effect.annotateLogs({ error: cause instanceof Error ? cause.message : String(cause) }),
+      ),
+    );
+  });
 
 boundary.use(messageHandler(bot.botInfo.active_usernames ?? [bot.botInfo.username!]));
 
