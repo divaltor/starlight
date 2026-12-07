@@ -17,6 +17,7 @@ export namespace LaneDoc {
   const ADMITTED_KEY_WINDOW = 256;
   const SEEN_MESSAGE_WINDOW = 500;
   const RECENT_WINDOW = 32;
+  const STICKER_COOLDOWN_MESSAGES = 12;
 
   export interface Item {
     readonly payload: InputPayload;
@@ -200,6 +201,14 @@ export namespace LaneDoc {
       speakerId: lane.key!.assistantId.toString(),
       text: reply.text,
     });
+  }
+
+  export function hasRecentSticker(lane: Value, assistantId: number): boolean {
+    const speakerId = assistantId.toString();
+
+    return lane.recent
+      .slice(-STICKER_COOLDOWN_MESSAGES)
+      .some((item) => item.speakerId === speakerId && item.text.startsWith("[sticker"));
   }
 
   // An edit replaces the earlier revision of the same message.

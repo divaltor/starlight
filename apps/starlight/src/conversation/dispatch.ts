@@ -2,8 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineTask } from "@earendil-works/pi-durable";
 import type { PhaseHandler, TaskRuntime } from "@earendil-works/pi-durable";
 import { z } from "zod";
-import { ChatReply } from "@/ai/chat-reply";
-import type { TelegramDelivery } from "@/conversation/delivery";
+import { TelegramDelivery } from "@/conversation/delivery";
 import { LaneDoc } from "@/conversation/lane-doc";
 
 /**
@@ -102,13 +101,28 @@ export namespace Dispatch {
           runtime,
           {
             ...state,
-            progress: { ...state.progress, textDelivered: state.progress.textDelivered || action.type === "text" },
+            progress: {
+              ...state.progress,
+              textDelivered: state.progress.textDelivered || action.type === "text" || action.type === "sticker",
+            },
           },
           { error: null, status: "delivered", telegramMessageId },
           context,
           (lane) => {
-            if (action.type !== "text" || telegramMessageId === null) return;
-            LaneDoc.rememberReply(lane, action, telegramMessageId);
+            if (telegramMessageId === null) return;
+
+            if (action.type === "text") {
+              LaneDoc.rememberReply(lane, action, telegramMessageId);
+
+              return;
+            }
+
+            if (action.type === "sticker") {
+              const summary =
+                action.caption === "" ? `[sticker ${action.emoji}]` : `[sticker ${action.emoji}: ${action.caption}]`;
+
+              LaneDoc.rememberReply(lane, { replyTo: action.replyTo, text: summary }, telegramMessageId);
+            }
           },
         );
 
@@ -127,7 +141,7 @@ export namespace Dispatch {
       }
 
       if (!error.retryable || error.outcomeUnknown || intent.attempts >= MAX_ATTEMPTS) {
-        await fail(runtime, state, error.message, context);
+        await fail(runtime, state, error.message, action.type !== "sticker", context);
 
         return;
       }
@@ -149,9 +163,24 @@ export namespace Dispatch {
       migrate: (input, checkpoint, fromVersion) => {
         if (fromVersion !== 1) throw new Error("Unsupported delivery checkpoint version");
 
+        // V1 checkpoints predate sticker actions; pin to the three legacy delivery variants.
+        const legacyActionSchema = z.union([
+          z.object({ type: z.enum(["ignore"]) }),
+          z.object({
+            replyTo: z.number().int().nullable().optional(),
+            text: z.string().min(1),
+            type: z.enum(["text"]),
+          }),
+          z.object({
+            emoji: z.enum(TelegramDelivery.reactionEmojis),
+            messageId: z.number().int(),
+            type: z.enum(["reaction"]),
+          }),
+        ]);
+
         const decodedInput = z
           .object({
-            actions: z.array(ChatReply.actionSchema),
+            actions: z.array(legacyActionSchema),
             chatId: z.number(),
             prefix: z.number(),
             threadKey: z.number(),
@@ -237,7 +266,7 @@ export namespace Dispatch {
             return;
           }
 
-          if (state.progress.textDelivered && action.type === "text") {
+          if (state.progress.textDelivered && (action.type === "text" || action.type === "sticker")) {
             const gap = MIN_TEXT_GAP_MS + Math.floor(deps.random() * (MAX_TEXT_GAP_MS - MIN_TEXT_GAP_MS + 1));
             await runtime.sleepUntil(runtime.now() + gap, { phase: Phase.TextGap, progress: state.progress }, context);
 
@@ -249,9 +278,16 @@ export namespace Dispatch {
         [Phase.TextGap]: send,
         [Phase.InFlight]: async (current, runtime, context) => {
           const state = current.state.checkpoint;
+          const action = current.input.actions[state.progress.results.length]!;
           // Telegram may have shown the message before the crash; allow only one blind retry.
           await (state.recovery === "used"
-            ? fail(runtime, state, "Telegram delivery outcome remained unknown after one retry", context)
+            ? fail(
+                runtime,
+                state,
+                "Telegram delivery outcome remained unknown after one retry",
+                action.type !== "sticker",
+                context,
+              )
             : runtime.commit(
                 () => running({ attempts: state.attempts, phase: Phase.UnknownRetry, progress: state.progress }),
                 context,
@@ -272,10 +308,17 @@ export namespace Dispatch {
     return { checkpoint: state, status: "running" } as const;
   }
 
-  async function fail(runtime: Runtime, state: State, message: string, context: Context) {
+  async function fail(runtime: Runtime, state: State, message: string, closeSegment: boolean, context: Context) {
     await advance(
       runtime,
-      { ...state, progress: { ...state.progress, deliveryOpen: false } },
+      {
+        ...state,
+        progress: {
+          ...state.progress,
+          // A rejected sticker must not drop an accompanying text bubble in the same reply.
+          deliveryOpen: closeSegment ? false : state.progress.deliveryOpen,
+        },
+      },
       { error: message, status: "failed", telegramMessageId: null },
       context,
     );

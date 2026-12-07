@@ -72,6 +72,7 @@ test("test_edited_message_gets_its_own_answer_when_edit_arrives_during_running_b
 
       await Promise.resolve();
     },
+    stickerSets: async () => await Promise.resolve([]),
     timing,
     typing: async () => {
       await Promise.resolve();
@@ -82,11 +83,13 @@ test("test_edited_message_gets_its_own_answer_when_edit_arrives_during_running_b
   registry.install(
     Reply.extension({
       delivery,
+      findStickers: async () => await Promise.resolve([]),
       flushMemory: async () => {
         await Promise.resolve();
       },
       loadMedia: async () => await Promise.resolve([]),
       research: {},
+      resolveSticker: async () => await Promise.resolve(null),
       summarize: async () => await Promise.resolve(""),
     }),
   );
@@ -269,6 +272,7 @@ test("test_lane_preserves_batch_windows_and_single_runner_when_deadlines_move", 
         await releaseFirst.promise;
       }
     },
+    stickerSets: async () => await Promise.resolve([]),
     timing,
     typing: async () => {
       await Promise.resolve();
@@ -411,6 +415,7 @@ test("test_existing_lane_updates_stored_agent_model_when_starlight_model_changes
     record: async () => {
       await Promise.resolve();
     },
+    stickerSets: async () => await Promise.resolve([]),
     timing,
     typing: async () => {
       await Promise.resolve();

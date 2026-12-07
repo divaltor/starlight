@@ -20,6 +20,7 @@ import { HindsightRetention } from "@/memory/hindsight-retention";
 import { Memory } from "@/memory/memory";
 import { Media } from "@/media/media";
 import { Database } from "@/services/database";
+import { Stickers } from "@/stickers/stickers";
 import { Exa } from "@/ai/tools/exa";
 import { Twitter } from "@/ai/tools/twitter";
 import { Youtube } from "@/ai/tools/youtube";
@@ -136,6 +137,11 @@ const infrastructure = Layer.provide(
       accessKeyId: env.AWS_ACCESS_KEY_ID,
       endpoint: env.AWS_ENDPOINT,
       secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+      telegramApi: fileApi,
+    }),
+    Stickers.layer({
+      captionModel: env.STICKER_CAPTION_MODEL,
+      openRouterApiKey: env.OPENROUTER_API_KEY,
       telegramApi: fileApi,
     }),
     Conversation.optionsLayer({

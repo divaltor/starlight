@@ -15,6 +15,7 @@ import { LaneDoc } from "@/conversation/lane-doc";
 import { Memory } from "@/memory/memory";
 import { Media } from "@/media/media";
 import { Database } from "@/services/database";
+import { Stickers } from "@/stickers/stickers";
 
 // Our product must wait through brief harness outages but fail after five minutes
 // because unbounded recovery waits retain pending Telegram updates in memory.
@@ -113,6 +114,13 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
           record: () => Effect.void,
         }),
         Layer.succeed(Model.Service)({ generate: () => Effect.die(new Error("unexpected generation")) }),
+        Layer.succeed(Stickers.Service)({
+          catalog: () => Effect.succeed([]),
+          chatSets: () => Effect.succeed([]),
+          recordAppearance: () => Effect.void,
+          resolve: () => Effect.succeed(null),
+          syncNativeSet: () => Effect.void,
+        }),
         Conversation.optionsLayer({
           contextCompactionTriggerTokens: 100_000,
           contextRetainedTokenTarget: 8000,

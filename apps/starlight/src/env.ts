@@ -50,6 +50,7 @@ export function createBotEnv(runtimeEnv: NodeJS.ProcessEnv = process.env) {
 
       OPENROUTER_API_KEY: z.string().trim().min(1),
       STARLIGHT_MODEL: z.enum(ModelProfile.modelIds).default(ModelProfile.ids.gemini38Flash),
+      STICKER_CAPTION_MODEL: z.string().trim().min(1).optional(),
       TOPIC_METADATA_MODEL: z.string().trim().min(1).optional(),
 
       AWS_ACCESS_KEY_ID: z.string(),

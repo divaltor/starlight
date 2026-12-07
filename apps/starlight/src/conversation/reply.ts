@@ -22,6 +22,7 @@ import type { Dispatch } from "@/conversation/dispatch";
 import type { ConversationKey } from "@/conversation/key";
 import { LaneDoc } from "@/conversation/lane-doc";
 import type { Media } from "@/media/media";
+import type { Stickers } from "@/stickers/stickers";
 
 /**
  * The Starlight Pi extension: system prompt sections, the final_output tool that hands a reply
@@ -30,6 +31,7 @@ import type { Media } from "@/media/media";
  */
 export namespace Reply {
   export const FINAL_OUTPUT = "final_output";
+  export const FIND_STICKERS = "find_stickers";
   const MAX_NUDGES = 2;
   const SUMMARY_TOOL_OUTPUT_MAX_CHARS = 2000;
   const SUMMARY_INPUT_VERSION = "context-checkpoint-v4";
@@ -46,6 +48,8 @@ export namespace Reply {
     .transform((schema) => Object.fromEntries(Object.entries(schema).filter((entry) => entry[0] !== "$schema")));
 
   const NUDGE = "Use the final_output tool now to give your response. Do not answer as plain text.";
+
+  export type StickerStatus = "available" | "cooldown" | "none";
 
   // Frozen per run by the lane task, so retries and recovery render the same request.
   export interface RunValue {
@@ -64,15 +68,12 @@ export namespace Reply {
     // Telegram sender of the batch's last message.
     senderId: number | null;
     signOff: string | null;
+    stickerSets: string[];
+    stickerStatus: StickerStatus;
   }
 
-  export const runDoc = defineDoc<RunValue & JsonObject>({
-    kind: "starlight.run",
-    version: 1,
-    scope: "conversation",
-    history: "latest",
-    fork: "initial",
-    initial: () => ({
+  function emptyRun(): RunValue & JsonObject {
+    return {
       chatTitle: null,
       contextMemory: null,
       currentDate: "",
@@ -85,7 +86,23 @@ export namespace Reply {
       research: [],
       senderId: null,
       signOff: null,
-    }),
+      stickerSets: [],
+      stickerStatus: "none",
+    };
+  }
+
+  export const runDoc = defineDoc<RunValue & JsonObject>({
+    kind: "starlight.run",
+    version: 2,
+    scope: "conversation",
+    history: "latest",
+    fork: "initial",
+    initial: emptyRun,
+    migrate: (value, fromVersion) => {
+      if (fromVersion !== 1) throw new Error("Unsupported run document version");
+
+      return Object.assign(emptyRun(), value, { stickerSets: [], stickerStatus: "none" as const });
+    },
     checkpointWhen: () => true,
   });
 
@@ -100,9 +117,14 @@ export namespace Reply {
 
   export interface Deps {
     readonly delivery: Dispatch.Definition;
+    readonly findStickers: (setNames: readonly string[], query?: string) => Promise<readonly Stickers.CatalogItem[]>;
     readonly flushMemory: (key: ConversationKey.Value) => Promise<void>;
     readonly loadMedia: (references: readonly Media.Reference[]) => Promise<readonly Media.Loaded[]>;
     readonly research: ToolSet;
+    readonly resolveSticker: (
+      setNames: readonly string[],
+      fileUniqueId: string,
+    ) => Promise<Stickers.ResolvedSticker | null>;
     readonly summarize: (input: string) => Promise<string>;
   }
 
@@ -134,7 +156,11 @@ export namespace Reply {
           { tag: false },
         ),
       ],
-      tools: [finalOutput(deps), ...Object.entries(deps.research).map((entry) => researchTool(entry[0], entry[1]))],
+      tools: [
+        finalOutput(deps),
+        findStickersTool(deps),
+        ...Object.entries(deps.research).map((entry) => researchTool(entry[0], entry[1])),
+      ],
       tasks: [deps.delivery],
       hooks: [
         hook(GenerationTask, {
@@ -161,9 +187,22 @@ export namespace Reply {
               ),
             ]);
 
+            const stickerLine = (() => {
+              if (run.stickerStatus === "available") return "\nGroup stickers: available";
+
+              if (run.stickerStatus === "cooldown") {
+                return "\nGroup stickers: cooldown (sent recently; skip unless explicitly asked)";
+              }
+
+              return "";
+            })();
+
             const metadata: UserMessage = {
               content: [
-                { text: `${Prompt.requestMetadataHeader}\nCurrent date: ${run.currentDate}`, type: "text" },
+                {
+                  text: `${Prompt.requestMetadataHeader}\nCurrent date: ${run.currentDate}${stickerLine}`,
+                  type: "text",
+                },
                 ...(run.contextMemory === null ? [] : [{ text: run.contextMemory, type: "text" as const }]),
               ],
               role: "user",
@@ -277,8 +316,46 @@ export namespace Reply {
           .safeParse(args);
 
         if (!parsed.success) return failure(z.prettifyError(parsed.error));
+
+        const stickers = parsed.data.replies.filter((reply) => reply.type === "sticker");
+
+        if (stickers.length > 1) return failure("Send at most one sticker per turn.");
+
+        if (
+          stickers.length > 0 &&
+          parsed.data.replies.some((reply) => reply.type === "ignore" || reply.type === "reaction")
+        ) {
+          return failure("Do not mix a sticker with ignore or reaction.");
+        }
+
+        const stickerSets = run?.stickerSets ?? [];
+        const resolved: TelegramDelivery.Action[] = [];
+
+        for (const reply of parsed.data.replies) {
+          if (reply.type !== "sticker") {
+            resolved.push(reply);
+            continue;
+          }
+
+          const found = await deps.resolveSticker(stickerSets, reply.stickerId);
+
+          if (found === null) {
+            return failure(
+              "Unknown or removed stickerId. Call find_stickers to pick from currently available stickers, or reply without a sticker.",
+            );
+          }
+
+          resolved.push({
+            caption: found.caption,
+            emoji: found.emoji,
+            fileId: found.fileId,
+            replyTo: reply.replyTo,
+            type: "sticker",
+          });
+        }
+
         const precomputed = run?.precomputed ?? [];
-        const actions = mergePrecomputedReactions(precomputed, parsed.data.replies);
+        const actions = mergePrecomputedReactions(precomputed, resolved);
 
         const taskId = await api.commit(async (tx) => {
           const ref = await tx.doc(deliveryRef, api.taskId);
@@ -309,12 +386,73 @@ export namespace Reply {
           output: [
             {
               text: Prompt.canonicalEncode(
-                actions.map((action, index) => ({ action, delivery: results[index] ?? null })),
+                actions.map((action, index) => ({
+                  action:
+                    action.type === "sticker"
+                      ? {
+                          caption: action.caption,
+                          emoji: action.emoji,
+                          replyTo: action.replyTo ?? null,
+                          type: "sticker" as const,
+                        }
+                      : action,
+                  delivery: results[index] ?? null,
+                })),
               ),
               type: "text",
             },
           ],
         };
+      },
+    });
+  }
+
+  const findStickersSchema = z.object({
+    query: z
+      .string()
+      .trim()
+      .max(120)
+      .optional()
+      .describe("Optional short filter by vibe, meme text, or emoji; omit to browse the full pack"),
+  });
+
+  function findStickersTool(deps: Deps) {
+    return defineTool({
+      name: FIND_STICKERS,
+      description:
+        "Inspect the group chat's latest available stickers (id, emoji, description). Call only when group stickers are available and a sticker would genuinely land well, or when explicitly asked for a sticker.",
+      parameters: jsonSchema(findStickersSchema),
+      replay: "safe",
+      execute: async (args, api, context) => {
+        const slot = await api.commit(async (tx) => {
+          const run = await tx.doc(runDoc, api.conversationId);
+          const index = run.research.findIndex((item) => item.taskId === api.taskId);
+
+          if (index !== -1) return index;
+          run.research.push({ bytes: 0, taskId: api.taskId });
+
+          return run.research.length - 1;
+        }, context);
+
+        if (slot >= ChatReply.maxToolCalls) {
+          return failure("The tool budget for this reply is spent. Answer now with final_output.");
+        }
+
+        const parsed = findStickersSchema.safeParse(args);
+
+        if (!parsed.success) return failure(z.prettifyError(parsed.error));
+
+        const run = await api.snapshot(runDoc, api.conversationId, context);
+        const setNames = run?.stickerSets ?? [];
+        const stickers = setNames.length === 0 ? [] : await deps.findStickers(setNames, parsed.data.query);
+
+        return await api.commit(async (tx) => {
+          const current = await tx.doc(runDoc, api.conversationId);
+          const text = bound(JSON.stringify({ stickers }), remainingBytes(current, api.taskId));
+          current.research[slot]!.bytes = new TextEncoder().encode(text).byteLength;
+
+          return { output: [{ text, type: "text" }] } satisfies ToolExecutionResult;
+        }, context);
       },
     });
   }
@@ -370,8 +508,8 @@ export namespace Reply {
   // ignore loses too: the decision model already decided the message deserves a reaction.
   export function mergePrecomputedReactions(
     precomputed: readonly TelegramDelivery.ReactionAction[],
-    generated: readonly ChatReply.Response["replies"][number][],
-  ): readonly ChatReply.Response["replies"][number][] {
+    generated: readonly TelegramDelivery.Action[],
+  ): readonly TelegramDelivery.Action[] {
     if (precomputed.length === 0) return generated;
 
     const deduped = precomputed.filter(
@@ -470,7 +608,7 @@ export namespace Reply {
     }
 
     if (message.role === "toolResult") {
-      if (message.toolName === FINAL_OUTPUT) return [];
+      if (message.toolName === FINAL_OUTPUT || message.toolName === FIND_STICKERS) return [];
       const text = textOf(message);
 
       return [

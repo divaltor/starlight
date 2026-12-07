@@ -23,6 +23,7 @@ import { Memory } from "@/memory/memory";
 import { RecallQuery } from "@/memory/recall-query";
 import { Media } from "@/media/media";
 import { Database } from "@/services/database";
+import { Stickers } from "@/stickers/stickers";
 
 /**
  * Telegram conversations on a Pi Durable harness. Telegram facts (chats, users, messages) stay
@@ -97,6 +98,7 @@ export namespace Conversation {
       const memory = yield* Memory.Service;
       const model = yield* Model.Service;
       const options = yield* OptionsService;
+      const stickers = yield* Stickers.Service;
       const run = Effect.runPromiseWith(yield* Effect.context());
       const profile = ModelProfile.selected;
       const timing = { maxWaitMs: options.maxWaitMs, quietMs: options.quietMs };
@@ -159,6 +161,7 @@ export namespace Conversation {
         record: async (key, batch) => {
           await run(memory.record(ConversationKey.toDb(key), batch));
         },
+        stickerSets: async (chatId) => await run(stickers.chatSets(chatId)),
         timing,
         typing: async (key) => {
           await run(delivery.indicateTyping({ chatId: key.chatId, threadKey: key.threadKey }).pipe(Effect.ignore));
@@ -170,6 +173,7 @@ export namespace Conversation {
       registry.install(
         Reply.extension({
           delivery: deliveryTask,
+          findStickers: async (setNames, query) => await run(stickers.catalog(setNames, query)),
           flushMemory: async (key) => {
             await run(memory.flush(ConversationKey.toDb(key)));
           },
@@ -179,6 +183,7 @@ export namespace Conversation {
             return loaded.filter(Predicate.isNotNull);
           },
           research: chatTools.tools,
+          resolveSticker: async (setNames, fileUniqueId) => await run(stickers.resolve(setNames, fileUniqueId)),
           summarize: async (input) => {
             const generated = await run(
               model.generate({

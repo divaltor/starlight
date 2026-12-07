@@ -10,6 +10,7 @@ import { MessageReply } from "@/handlers/message-reply";
 import { TelegramMessageText } from "@/handlers/telegram-message-text";
 import { Media } from "@/media/media";
 import { runtime } from "@/services/runtime";
+import { Stickers } from "@/stickers/stickers";
 
 // 5 retries after the initial attempt; exponential delays 500ms → 8s.
 const ADMISSION_RETRIES = 5;
@@ -77,6 +78,7 @@ async function admitMessage(
       const conversation = yield* Conversation.Service;
       const dialogueContinuation = yield* DialogueContinuation.Service;
       const media = yield* Media.Service;
+      const stickers = yield* Stickers.Service;
       const threadKey = message.is_topic_message === true ? (message.message_thread_id ?? 0) : 0;
       const replyTo = MessageReply.actualReply(message);
       const text = TelegramMessageText.withEntityLinks(message);
@@ -168,7 +170,7 @@ async function admitMessage(
           text: text ?? "",
         };
 
-        return yield* conversation.admit({
+        const admitted = yield* conversation.admit({
           chatTitle: ctx.chat!.title ?? null,
           chatType: ctx.chat!.type,
           chatUsername: ctx.chat!.username ?? null,
@@ -185,6 +187,22 @@ async function admitMessage(
               : payload,
           updateId: ctx.update.update_id,
         });
+
+        if (
+          !admitted.duplicate &&
+          ctx.chat!.type !== "private" &&
+          message.sticker?.set_name !== undefined &&
+          message.sticker.set_name !== ""
+        ) {
+          yield* stickers.recordAppearance({
+            chatId: ctx.chat!.id,
+            fileUniqueId: message.sticker.file_unique_id,
+            senderId: message.from?.id ?? null,
+            setName: message.sticker.set_name,
+          });
+        }
+
+        return admitted;
       }).pipe(
         Effect.tapError((error) =>
           error.retryable

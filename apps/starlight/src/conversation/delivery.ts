@@ -33,13 +33,21 @@ export namespace TelegramDelivery {
     readonly type: "reaction";
   }
 
+  export interface StickerAction {
+    readonly caption: string;
+    readonly emoji: string;
+    readonly fileId: string;
+    readonly replyTo?: number | null;
+    readonly type: "sticker";
+  }
+
   export interface TextAction {
     readonly replyTo?: number | null;
     readonly text: string;
     readonly type: "text";
   }
 
-  export type Action = IgnoreAction | ReactionAction | TextAction;
+  export type Action = IgnoreAction | ReactionAction | StickerAction | TextAction;
 
   export interface DeliveryInput {
     readonly action: Action;
@@ -97,12 +105,23 @@ export namespace TelegramDelivery {
               return { telegramMessageId: null };
             }
 
+            const replyParameters =
+              action.replyTo != null && action.replyTo !== 0
+                ? { allow_sending_without_reply: true, message_id: action.replyTo }
+                : undefined;
+
+            if (action.type === "sticker") {
+              const sent = await api.sendSticker(input.chatId, action.fileId, {
+                message_thread_id: input.threadKey === 0 ? undefined : input.threadKey,
+                reply_parameters: replyParameters,
+              });
+
+              return { telegramMessageId: sent.message_id };
+            }
+
             const sent = await api.sendMessage(input.chatId, action.text, {
               message_thread_id: input.threadKey === 0 ? undefined : input.threadKey,
-              reply_parameters:
-                action.replyTo != null && action.replyTo !== 0
-                  ? { allow_sending_without_reply: true, message_id: action.replyTo }
-                  : undefined,
+              reply_parameters: replyParameters,
             });
 
             return { telegramMessageId: sent.message_id };

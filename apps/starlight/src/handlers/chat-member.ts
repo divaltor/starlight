@@ -4,6 +4,7 @@ import type { Context } from "grammy";
 import { Media } from "@/media/media";
 import { Database } from "@/services/database";
 import { runtime } from "@/services/runtime";
+import { Stickers } from "@/stickers/stickers";
 
 const composer = new Composer<Context>();
 const groupChat = composer.chatType(["group", "supergroup"]);
@@ -16,6 +17,7 @@ groupChat
       Effect.gen(function* registerGroupChat() {
         const database = yield* Database.Service;
         const media = yield* Media.Service;
+        const stickers = yield* Stickers.Service;
 
         const chatInfo = yield* Effect.tryPromise(async () => await ctx.api.getChat(ctx.chat.id)).pipe(
           Effect.catch((error) =>
@@ -77,6 +79,10 @@ groupChat
               },
             }),
         );
+
+        if (chatInfo !== null) {
+          yield* stickers.syncNativeSet(ctx.chat.id, chatInfo.sticker_set_name ?? null);
+        }
       }),
     );
   });

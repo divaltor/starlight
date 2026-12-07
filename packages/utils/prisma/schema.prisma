@@ -36,6 +36,12 @@ enum MemoryVisibility {
   explicitShareable
 }
 
+enum ChatStickerSetSource {
+  native
+  observed
+  manual
+}
+
 model User {
   id         String  @id @default(uuid(7)) @db.Uuid
   telegramId BigInt  @unique @map("telegram_id")
@@ -77,9 +83,10 @@ model Chat {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relations
-  messages      Message[]
-  chatMembers   ChatMember[]
+  messages         Message[]
+  chatMembers      ChatMember[]
   memoryNamespaces MemoryNamespace[]
+  stickerSets      ChatStickerSet[]
 
   @@map("chats")
 }
@@ -306,4 +313,31 @@ model MemoryObservation {
   @@index([namespaceId, id])
   @@index([subjectUserId, id])
   @@map("memory_observations")
+}
+
+model Sticker {
+  fileUniqueId String   @id @map("file_unique_id")
+  caption      String   @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@map("stickers")
+}
+
+model ChatStickerSet {
+  chatId     BigInt               @map("chat_id")
+  setName    String               @map("set_name")
+  source     ChatStickerSetSource @default(observed)
+  ignored    Boolean              @default(false)
+  useCount   Int                  @default(0) @map("use_count")
+  senderIds  BigInt[]             @default([]) @map("sender_ids")
+  stickerIds String[]             @default([]) @map("sticker_ids")
+  lastSeenAt DateTime             @default(now()) @map("last_seen_at")
+  createdAt  DateTime             @default(now()) @map("created_at")
+  updatedAt  DateTime             @updatedAt @map("updated_at")
+
+  chat Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@id([chatId, setName])
+  @@index([chatId, ignored, useCount(sort: Desc)])
+  @@map("chat_sticker_sets")
 }

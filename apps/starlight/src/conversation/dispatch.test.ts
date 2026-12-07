@@ -114,6 +114,42 @@ test("test_ignore_reopens_delivery_when_it_follows_a_failed_action", async () =>
   expect(run.results.map((result) => result.status)).toEqual(["failed", "delivered", "delivered"]);
 });
 
+// Our product must still deliver the text reply when a preceding sticker fails permanently,
+// because a rejected sticker must not drop Starlight's actual answer.
+test("test_sticker_failure_does_not_skip_following_text_when_sticker_is_rejected", async () => {
+  const run = await deliver({
+    actions: [
+      { caption: "горящий дом", emoji: "🌟", fileId: "file_1", type: "sticker" },
+      { text: "классика", type: "text" },
+    ],
+    outcomes: ["permanent", "ok"],
+  });
+
+  expect(run.sent).toEqual(["sticker", "классика"]);
+  expect(run.results).toEqual([
+    { error: "permanent", status: "failed", telegramMessageId: null },
+    { error: null, status: "delivered", telegramMessageId: 102 },
+  ]);
+});
+
+// Our product must pace text-and-sticker combos with the message gap and record delivered
+// stickers in LaneDoc.recent so subsequent turns enter the sticker cooldown.
+test("test_text_and_sticker_combo_is_paced_and_recorded_for_cooldown", async () => {
+  const run = await deliver({
+    actions: [
+      { text: "классика", type: "text" },
+      { caption: "горящий дом", emoji: "🌟", fileId: "file_1", type: "sticker" },
+    ],
+    outcomes: ["ok", "ok"],
+    random: 0,
+  });
+
+  expect(run.times).toEqual([0, 1500]);
+  expect(run.randomCalls).toBe(1);
+  expect(run.lane?.recent.map((item) => item.text)).toEqual(["классика", "[sticker 🌟: горящий дом]"]);
+  expect(LaneDoc.hasRecentSticker(run.lane!, 1)).toBe(true);
+});
+
 // Our product must resume v1 deliveries without resending completed actions, redrawing a
 // persisted gap, or replenishing the unknown retry, because deploys must not duplicate replies.
 test.each([
@@ -208,7 +244,12 @@ async function deliver(options: {
       expect(outcome).toBeDefined();
 
       if (outcome === "ok") {
-        return { receipt: { telegramMessageId: input.action.type === "text" ? 100 + times.length : null } };
+        return {
+          receipt: {
+            telegramMessageId:
+              input.action.type === "text" || input.action.type === "sticker" ? 100 + times.length : null,
+          },
+        };
       }
 
       return {

@@ -25,6 +25,11 @@ export namespace ChatReply {
       messageId: z.number().int().describe("LIVE MESSAGE ID to react to"),
       type: z.enum(["reaction"]),
     }),
+    z.object({
+      replyTo: z.number().int().nullable().optional().describe("LIVE MESSAGE ID to reply to, or null"),
+      stickerId: z.string().min(1).describe("Exact sticker id returned by find_stickers"),
+      type: z.enum(["sticker"]),
+    }),
   ]);
 
   // The widest limit; final_output narrows it to the chat's limit per run.

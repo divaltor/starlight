@@ -53,6 +53,7 @@ export namespace Lane {
     readonly record: (key: ConversationKey.Value, batch: readonly LaneDoc.Item[]) => Promise<void>;
     // Best effort: never rejects; null when memory is unavailable.
     readonly recall: (key: ConversationKey.Value, batch: readonly LaneDoc.Item[]) => Promise<string | null>;
+    readonly stickerSets: (chatId: number) => Promise<readonly string[]>;
     readonly timing: LaneDoc.Timing;
     // Best effort: never rejects.
     readonly typing: (key: ConversationKey.Value) => Promise<void>;
@@ -345,15 +346,32 @@ export namespace Lane {
 
     // Only what time erodes is frozen; a rerun of this phase reuses it instead of recalling again.
     const frozen =
-      (await runtime.memo<{ contextMemory: string | null; currentDate: string }>(requestId, context)) ??
-      (await runtime.memo(
-        requestId,
-        {
-          contextMemory: Reply.memoryCompacted(view.head) ? await deps.recall(key, state.batch) : null,
-          currentDate: new Date(runtime.now()).toISOString().slice(0, 10),
-        },
-        context,
-      ));
+      (await runtime.memo<{
+        contextMemory: string | null;
+        currentDate: string;
+        stickerSets: string[];
+        stickerStatus: Reply.StickerStatus;
+      }>(requestId, context)) ??
+      (await (async () => {
+        const stickerSets = chat.isPrivate ? [] : [...(await deps.stickerSets(key.chatId))];
+
+        const stickerStatus: Reply.StickerStatus = (() => {
+          if (stickerSets.length === 0) return "none";
+
+          return LaneDoc.hasRecentSticker(lane, key.assistantId) ? "cooldown" : "available";
+        })();
+
+        return await runtime.memo(
+          requestId,
+          {
+            contextMemory: Reply.memoryCompacted(view.head) ? await deps.recall(key, state.batch) : null,
+            currentDate: new Date(runtime.now()).toISOString().slice(0, 10),
+            stickerSets,
+            stickerStatus,
+          },
+          context,
+        );
+      })());
 
     const rendered = renderBatch(state.batch, lane);
 
@@ -373,6 +391,8 @@ export namespace Lane {
       run.replyLimit = chat.isPrivate ? ChatReply.privateReplyLimit : ChatReply.groupReplyLimit;
       run.research = [];
       run.senderId = state.batch.at(-1)!.payload.senderId;
+      run.stickerSets = frozen.stickerSets;
+      run.stickerStatus = frozen.stickerStatus;
 
       return running({ batch: state.batch, phase: "answer", requestId });
     }, context);
