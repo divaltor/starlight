@@ -26,7 +26,6 @@
     "@orpc/tanstack-query": "1.17.3",
     "@starlight/api": "workspace:*",
     "@starlight/utils": "workspace:*",
-    "@t3-oss/env-core": "0.13.11",
     "@tanstack/react-query": "5.108.6",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-start": "1.170.1",

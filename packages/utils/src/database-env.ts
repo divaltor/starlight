@@ -1,39 +1,19 @@
-import { createEnv } from "@t3-oss/env-core";
-import { z } from "zod/v4";
+import { Config, Effect } from "effect";
+import { EnvConfig } from "./env-config";
 
-const databaseEnv = createEnv({
-  server: {
-    BASE_CDN_URL: z
-      .string()
-      .transform((value) => {
-        if (value) return value;
+const databaseConfig = Config.all({
+  BASE_CDN_URL: Config.String("BASE_CDN_URL").pipe(Config.withDefault("")),
 
-        if (process.env.BASE_FRONTEND_URL === undefined || process.env.BASE_FRONTEND_URL === "") return "";
+  DATABASE_URL: EnvConfig.url("DATABASE_URL", /^postgresql:$/u),
 
-        try {
-          const url = new URL(
-            process.env.BASE_FRONTEND_URL.startsWith("http")
-              ? process.env.BASE_FRONTEND_URL
-              : `https://${process.env.BASE_FRONTEND_URL}`,
-          );
-
-          url.hostname = `cdn.${url.hostname}`;
-
-          return url.toString();
-        } catch {
-          return process.env.BASE_FRONTEND_URL;
-        }
-      })
-      .default(""),
-
-    DATABASE_URL: z.url({ protocol: /^postgresql$/u }),
-
-    NODE_ENV: z.enum(["development", "production"]).default("development"),
-  },
-  runtimeEnv: process.env,
-  emptyStringAsUndefined: true,
-  // bun test sets NODE_ENV=test; unit tests import prisma without configuring it.
-  skipValidation: process.env.NODE_ENV === "test",
+  NODE_ENV: Config.Literals(["development", "production"], "NODE_ENV").pipe(Config.withDefault("development")),
 });
+
+// bun test sets NODE_ENV=test; unit tests import prisma without configuring it.
+const databaseEnv =
+  process.env.NODE_ENV === "test"
+    ? // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- tests read env unvalidated, as env-core's skipValidation did
+      (process.env as unknown as Config.Success<typeof databaseConfig>)
+    : Effect.runSync(databaseConfig);
 
 export default databaseEnv;

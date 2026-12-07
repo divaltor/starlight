@@ -31,7 +31,6 @@
     "@opentelemetry/api": "1.10.0",
     "@starlight/crypto": "workspace:*",
     "@starlight/utils": "workspace:*",
-    "@t3-oss/env-core": "0.13.11",
     "@telegram-apps/init-data-node": "2.0.10",
     "date-fns": "4.4.0",
     "effect": "4.2.1",

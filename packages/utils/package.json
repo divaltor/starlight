@@ -24,12 +24,11 @@
   "dependencies": {
     "@prisma/adapter-pg": "catalog:",
     "@prisma/client": "catalog:",
-    "@t3-oss/env-core": "0.13.11",
     "dotenv": "18.0.10",
+    "effect": "4.2.1",
     "prisma": "catalog:",
     "prisma-json-types-generator": "catalog:",
-    "sqids": "0.3.0",
-    "zod": "catalog:"
+    "sqids": "0.3.0"
   },
   "devDependencies": {
     "tsdown": "catalog:"
