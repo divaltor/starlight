@@ -1,5 +1,5 @@
 import type { MemoryItemInput } from "@vectorize-io/hindsight-client";
-import { Context, Effect, Layer, RcMap, Schedule, Schema, Semaphore } from "effect";
+import { Cause, Context, Effect, Layer, RcMap, Schedule, Schema, Semaphore } from "effect";
 import type { ConversationKey } from "@/conversation/key";
 import { Hindsight } from "@/memory/hindsight";
 import { Database } from "@/services/database";
@@ -119,10 +119,13 @@ export namespace HindsightRetention {
             }),
         );
 
+        const contents = yield* Schema.decodeUnknownEffect(Schema.Array(ObservationContent))(
+          dayObservations.map((observation) => observation.content),
+        ).pipe(Effect.orDie);
+
         const messagesByDay = new Map<string, Map<number, DecodedObservation>>();
 
-        for (const observation of dayObservations) {
-          const content = Schema.decodeUnknownSync(ObservationContent)(observation.content);
+        for (const content of contents) {
           const day = content.timestamp.slice(0, 10);
           const byId = messagesByDay.get(day) ?? new Map<number, DecodedObservation>();
           byId.set(content.messageId, content);
@@ -250,22 +253,22 @@ export namespace HindsightRetention {
             Effect.flatMap((namespaces) =>
               namespaces.length === 0
                 ? Effect.void
-                : Effect.all(
-                    namespaces.map((namespace) =>
+                : Effect.forEach(
+                    namespaces,
+                    (namespace) =>
                       retention.retainPending(namespace.id).pipe(
-                        // One unavailable bank must not prevent unrelated conversations from progressing.
-                        // oxlint-disable-next-line sonarjs/no-nested-functions
-                        Effect.catch((error) =>
-                          Effect.logError("Hindsight conversation retention failed").pipe(
-                            Effect.annotateLogs({
-                              error: error.message,
-                              errorTag: error._tag,
-                              namespaceId: namespace.id,
-                            }),
-                          ),
+                        // One unavailable bank or corrupt observation must not prevent unrelated conversations
+                        // from progressing, nor stop the worker loop.
+                        Effect.catchCauseIf(
+                          // oxlint-disable-next-line sonarjs/no-nested-functions
+                          (cause) => !Cause.hasInterrupts(cause),
+                          // oxlint-disable-next-line sonarjs/no-nested-functions
+                          (cause) =>
+                            Effect.logError("Hindsight conversation retention failed", cause).pipe(
+                              Effect.annotateLogs({ namespaceId: namespace.id }),
+                            ),
                         ),
                       ),
-                    ),
                     { concurrency: NAMESPACE_CONCURRENCY, discard: true },
                   ).pipe(
                     Effect.withSpan("HindsightRetention.scan", {
