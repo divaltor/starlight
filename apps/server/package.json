@@ -42,8 +42,10 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@mswjs/interceptors": "0.45.15",
     "@types/bun": "1.4.5",
     "@types/tmp": "0.2.6",
+    "msw": "3.0.9",
     "tsdown": "catalog:"
   },
   "peerDependencies": {

@@ -1,6 +1,10 @@
-import { expect, spyOn, test } from "bun:test";
+import type { HttpRequestEventMap, Interceptor } from "@mswjs/interceptors";
+import { FetchInterceptor } from "@mswjs/interceptors/fetch/web";
+import { expect, test } from "bun:test";
 import { Effect, Fiber, ManagedRuntime } from "effect";
 import { TestClock } from "effect/testing";
+import { http } from "msw";
+import { defineNetwork, InterceptorSource } from "msw/experimental";
 import { Hindsight } from "@/memory/hindsight";
 
 test("test_recalls_memory_when_another_bank_waiter_is_cancelled", async () => {
@@ -196,26 +200,24 @@ async function withHindsight(
   handle: (request: Request) => Response | Promise<Response>,
   run: (hindsight: Hindsight.Interface) => Promise<void>,
 ) {
-  const transport = Object.assign(
-    async (...args: Parameters<typeof fetch>) => {
-      const request = new Request(...args);
-      request.signal.throwIfAborted();
-      const response = await handle(request);
-      request.signal.throwIfAborted();
+  // msw/node cannot intercept Bun's native fetch (mswjs/msw#2811); the web interceptor patches the global.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- `fetch/web` is typed from the package's browser build, a separate copy of the same `Interceptor` class msw declares against; `#private` makes the copies nominally incompatible.
+  const interceptor = new FetchInterceptor() as unknown as Interceptor<HttpRequestEventMap>;
 
-      return response;
-    },
-    { preconnect: globalThis.fetch.preconnect },
-  );
+  const network = defineNetwork({
+    sources: [new InterceptorSource({ interceptors: [interceptor] })],
+    handlers: [http.all("https://hindsight.test/*", async ({ request }) => await handle(request))],
+    onUnhandledFrame: "error",
+    context: { quiet: true },
+  });
 
-  const fetchMock = spyOn(globalThis, "fetch").mockImplementation(transport);
-
+  network.enable();
   const runtime = ManagedRuntime.make(Hindsight.layer({ apiKey: "test", baseUrl: "https://hindsight.test" }));
 
   try {
     await run(await runtime.runPromise(Hindsight.Service));
   } finally {
     await runtime.dispose();
-    fetchMock.mockRestore();
+    network.disable();
   }
 }

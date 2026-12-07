@@ -38,6 +38,17 @@ const objectStorage =
 
 if (objectStorage) process.env.AWS_ENDPOINT = objectStorage.url.toString();
 
+let servedPhoto: Buffer<ArrayBuffer> | null = null;
+
+const photoOrigin =
+  process.env.PHOTO_PIPELINE_INTEGRATION === "1"
+    ? Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => (servedPhoto ? new Response(servedPhoto) : new Response(null, { status: 404 })),
+      })
+    : undefined;
+
 afterAll(async () => {
   if (process.env.PHOTO_PIPELINE_INTEGRATION !== "1") return;
 
@@ -57,6 +68,7 @@ afterAll(async () => {
   await prisma.$disconnect();
   await redis.quit();
   await objectStorage!.stop(true);
+  await photoOrigin!.stop(true);
 });
 
 // Run alone with PHOTO_PIPELINE_INTEGRATION=1 and migrated local test DATABASE_URL / REDIS_URL.
@@ -83,7 +95,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     id: "100",
     hashtags: [],
     mentions: [],
-    photos: [{ id: "101", url: "https://photo.invalid/duplicate.jpg", alt_text: "" }],
+    photos: [{ id: "101", url: new URL("duplicate.jpg", photoOrigin!.url).href, alt_text: "" }],
     thread: [],
     urls: [],
     videos: [],
@@ -125,9 +137,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
       .jpeg()
       .toBuffer();
 
-    const fetchPhoto = spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(image))
-      .mockResolvedValueOnce(new Response(image));
+    servedPhoto = image;
 
     await imagesQueue.add("canonical", { tweet: canonicalTweet, userId: canonicalUserId });
     const canonicalJob = await imagesWorker.getNextJob("canonical-test", { block: false });
@@ -174,7 +184,8 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     expect(uploadedImages.get(canonical.s3Path!)).toEqual(new Uint8Array(image));
     expect(uploadedImages.size).toBe(params.crossUser ? 2 : 1);
 
-    fetchPhoto.mockRejectedValue(new Error("Terminal photos must not download again"));
+    // Terminal photos must not download again: a download now gets 404 and fails the job.
+    servedPhoto = null;
     await imagesQueue.add("retry", { tweet, userId });
     const retryJob = await imagesWorker.getNextJob("retry-test", { block: false });
     await imagesWorker.processJob(retryJob, "retry-test", () => false);
@@ -183,7 +194,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     expect(retried.deletedAt).toEqual(collected.deletedAt);
     expect(retried.s3Path).toBe(collected.s3Path);
 
-    spyOn(Scraper.prototype, "setCookies").mockResolvedValue();
+    // oxlint-disable-next-line landmines-testing/no-test-doubles -- Scraper calls api.x.com via cross-fetch -> Bun's built-in node-fetch, which uses an internal native fetch binding instead of globalThis.fetch, so MSW's fetch interceptor never sees it; production builds Scraper without a fetch option.
     spyOn(Scraper.prototype, "fetchLikedTweets").mockResolvedValue({
       tweets: [...knownTweets, tweet, unseenTweet],
       next: "next-page",
@@ -219,6 +230,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     expect(await embeddingsQueue.getJobs()).toHaveLength(0);
   } finally {
     mock.restore();
+    servedPhoto = null;
 
     for (const queue of [imagesQueue, scrapperQueue, classificationQueue, embeddingsQueue]) {
       const jobs = await queue.getJobs(["wait", "active", "completed", "failed", "delayed"]);

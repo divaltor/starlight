@@ -2,13 +2,15 @@ import { truncate } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { prisma } from "@starlight/utils";
-import { Effect } from "effect";
 import { Bot, HttpError } from "grammy";
+import { http, HttpResponse, passthrough } from "msw";
+import sharp from "sharp";
 import tmp from "tmp";
 import videoHandler from "@/handlers/video";
 import { logger } from "@/logger";
-import { FxEmbedTweet } from "@/services/fxembed/types";
-import { TwitterApi } from "@/services/twitter-api";
+import { runtime } from "@/services/runtime";
+import { readCachedTweetVideoMeta } from "@/services/tweet/tweet-image.service";
+import { TestNetwork } from "@/test-utils/network";
 import type { Context } from "@/types";
 
 const downloads = await import("@/services/video");
@@ -17,6 +19,8 @@ const findVideo = prisma.video.findFirst;
 const createVideo = prisma.video.create;
 const findUniqueVideo = prisma.video.findUnique;
 const updateVideo = prisma.video.update;
+
+TestNetwork.install();
 
 afterEach(() => {
   mock.restore();
@@ -81,7 +85,7 @@ test.each<{
     url: "https://x.com/CoastalFuturist/status/2111829705599172805",
   };
 
-  const quote = new FxEmbedTweet({
+  const quote = {
     ...tweetData,
     id: "2111468041951383899",
     text: "Found a dude on Instagram recording his adventures smuggling diesel off east Africa",
@@ -94,16 +98,33 @@ test.each<{
         height: 1024,
       })),
     },
-  });
+  };
 
-  spyOn(TwitterApi, "getFxTweet").mockReturnValue(
-    params.metadataUnavailable === true
-      ? Effect.fail(new TwitterApi.TwitterApiError({ message: "FxTwitter unavailable" }))
-      : Effect.succeed(
-          new FxEmbedTweet({ ...tweetData, quote, media: params.emptyMainVideos ? { videos: [] } : undefined }),
-        ),
+  const servedVideoUrls: string[] = [];
+  let videoRequests = 0;
+
+  TestNetwork.network.use(
+    http.get("https://api.fxtwitter.com/status/2111829705599172805/en", () =>
+      params.metadataUnavailable === true
+        ? HttpResponse.error()
+        : HttpResponse.json({
+            code: 200,
+            message: "OK",
+            tweet: { ...tweetData, quote, media: params.emptyMainVideos ? { videos: [] } : undefined },
+          }),
+    ),
+    http.get("https://video.example/:file", ({ request }) => {
+      videoRequests += 1;
+
+      if (videoRequests === params.fallbackFailureAt) {
+        return new HttpResponse(null, { status: 503 });
+      }
+
+      servedVideoUrls.push(request.url);
+
+      return new HttpResponse("mp4");
+    }),
   );
-  spyOn(tweetImages, "generateTweetImage").mockReturnValue(Effect.fail(new Error("Video must not become an image")));
   Reflect.set(
     prisma.video,
     "findFirst",
@@ -119,20 +140,14 @@ test.each<{
   const download = spyOn(downloads, "downloadVideo");
 
   if (params.downloadFails) {
+    // oxlint-disable-next-line landmines-testing/no-test-doubles -- yt-dlp is a subprocess doing its own network I/O to x.com; MSW cannot intercept it
     download.mockRejectedValue(new Error("yt-dlp unavailable"));
   } else {
+    // oxlint-disable-next-line landmines-testing/no-test-doubles -- yt-dlp is a subprocess doing its own network I/O to x.com; MSW cannot intercept it
     download.mockResolvedValue(
       params.emptyDownload === true ? [] : [{ filePath: "downloaded.mp4", metadata: { width: 576, height: 1024 } }],
     );
   }
-
-  const fallback = spyOn(downloads, "downloadVideoFromUrl").mockImplementation(async (url, _folder, metadata) => {
-    if (fallback.mock.calls.length === params.fallbackFailureAt) {
-      throw new Error("Media CDN unavailable");
-    }
-
-    return await Promise.resolve({ filePath: url, metadata: metadata ?? {} });
-  });
 
   const sent: { method: string; payload: unknown }[] = [];
   const testBot = createTestBot(sent);
@@ -150,13 +165,14 @@ test.each<{
 
   expect(sent[0]?.payload).toMatchObject({ action: "upload_video" });
   expect(sent.flatMap((message) => (message.method === "sendVideo" ? [message.payload] : []))).toMatchObject(
-    params.expectedFiles.map((filePath) => ({
+    params.expectedFiles.map(() => ({
       width: 576,
       height: 1024,
       supports_streaming: true,
-      video: { fileData: filePath },
     })),
   );
+  // Fallback downloads land at generated temp paths, so the CDN request log identifies which sources were sent.
+  expect(servedVideoUrls).toEqual(params.expectedFiles.filter((filePath) => filePath.startsWith("https://")));
   expect(sent.flatMap((message) => (message.method === "sendMessage" ? [message.payload] : []))).toEqual(
     params.expectedNotice === undefined ? [] : [expect.objectContaining({ text: params.expectedNotice })],
   );
@@ -166,9 +182,17 @@ test.each<{
 // Product rule: when yt-dlp downloads a file over Telegram's 50 MB upload cap, fall back to the highest-quality
 // FxTwitter MP4 variant under 50 MB instead of failing silently.
 test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_limit", async () => {
+  const downloadedPaths: string[] = [];
+
   const server = Bun.serve({
     fetch(request) {
       const { pathname } = new URL(request.url);
+
+      if (request.method === "GET") {
+        downloadedPaths.push(pathname);
+
+        return new Response("mp4");
+      }
 
       if (pathname.includes("2520x1724")) {
         return new Response(null, { headers: { "content-length": String(66_929_206) }, status: 200 });
@@ -195,33 +219,39 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
     const hdUrl = `${base}vid/avc1/1578x1080/hd.mp4`;
     const uhdUrl = `${base}vid/avc1/2520x1724/uhd.mp4`;
 
-    spyOn(TwitterApi, "getFxTweet").mockReturnValue(
-      Effect.succeed(
-        new FxEmbedTweet({
-          author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
-          created_at: "2026-11-26",
-          created_timestamp: 1_795_651_800,
-          id: "2125713695233970521",
-          likes: 0,
-          media: {
-            videos: [
-              {
-                formats: [
-                  { bitrate: 10_368_000, container: "mp4", url: hdUrl },
-                  { bitrate: 25_128_000, container: "mp4", url: uhdUrl },
-                ],
-                height: 1724,
-                thumbnail_url: "",
-                type: "video",
-                url: uhdUrl,
-                width: 2520,
-              },
-            ],
+    TestNetwork.network.use(
+      // The variant CDN is the local server this test owns.
+      http.all(`${base}*`, () => passthrough()),
+      http.get("https://api.fxtwitter.com/status/2125713695233970521/en", () =>
+        HttpResponse.json({
+          code: 200,
+          message: "OK",
+          tweet: {
+            author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
+            created_at: "2026-11-26",
+            created_timestamp: 1_795_651_800,
+            id: "2125713695233970521",
+            likes: 0,
+            media: {
+              videos: [
+                {
+                  formats: [
+                    { bitrate: 10_368_000, container: "mp4", url: hdUrl },
+                    { bitrate: 25_128_000, container: "mp4", url: uhdUrl },
+                  ],
+                  height: 1724,
+                  thumbnail_url: "",
+                  type: "video",
+                  url: uhdUrl,
+                  width: 2520,
+                },
+              ],
+            },
+            replies: 0,
+            retweets: 0,
+            text: "Long demo",
+            url: "https://x.com/mitchellh/status/2125713695233970521",
           },
-          replies: 0,
-          retweets: 0,
-          text: "Long demo",
-          url: "https://x.com/mitchellh/status/2125713695233970521",
         }),
       ),
     );
@@ -237,12 +267,10 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
         await Promise.resolve();
       }),
     );
+    // oxlint-disable-next-line landmines-testing/no-test-doubles -- yt-dlp is a subprocess doing its own network I/O to x.com; MSW cannot intercept it
     spyOn(downloads, "downloadVideo").mockResolvedValue([
       { filePath: oversizedPath, metadata: { height: 1724, width: 2520 } },
     ]);
-    spyOn(downloads, "downloadVideoFromUrl").mockImplementation(
-      async (url, _folder, metadata) => await Promise.resolve({ filePath: url, metadata: metadata ?? {} }),
-    );
 
     const sent: { method: string; payload: unknown }[] = [];
     const testBot = createTestBot(sent);
@@ -258,11 +286,11 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
       update_id: 1,
     });
 
+    expect(downloadedPaths).toEqual([new URL(hdUrl).pathname]);
     expect(sent.flatMap((message) => (message.method === "sendVideo" ? [message.payload] : []))).toMatchObject([
       {
         height: 1080,
         supports_streaming: true,
-        video: { fileData: hdUrl },
         width: 1578,
       },
     ]);
@@ -274,12 +302,12 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
 
 // Product rule: transport-level Telegram failures (HttpError) must notify the user instead of being swallowed silently.
 test("test_notifies_user_when_send_video_fails_with_http_error", async () => {
-  spyOn(TwitterApi, "getFxTweet").mockReturnValue(Effect.succeed(null));
   Reflect.set(
     prisma.video,
     "findFirst",
     mock(async () => await Promise.resolve(null)),
   );
+  // oxlint-disable-next-line landmines-testing/no-test-doubles -- yt-dlp is a subprocess doing its own network I/O; MSW cannot intercept it
   spyOn(downloads, "downloadVideo").mockResolvedValue([
     { filePath: "downloaded.mp4", metadata: { height: 720, width: 1280 } },
   ]);
@@ -310,37 +338,43 @@ test("test_notifies_user_when_send_video_fails_with_http_error", async () => {
   ]);
 });
 
+const tweet42 = {
+  author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
+  created_at: "2026-10-18",
+  created_timestamp: 1_792_310_400,
+  id: "42",
+  likes: 0,
+  replies: 0,
+  retweets: 0,
+  text: "Video text",
+  url: "https://x.com/i/status/42",
+};
+
 test.each([
-  { failure: "missing tweet", renderFails: false, result: Effect.succeed(null) },
+  {
+    failure: "missing tweet",
+    handlers: [
+      http.get("https://api.fxtwitter.com/status/42/en", () =>
+        HttpResponse.json({ code: 404, message: "NOT_FOUND" }, { status: 404 }),
+      ),
+    ],
+  },
   {
     failure: "fetch error",
-    renderFails: false,
-    result: Effect.fail(new TwitterApi.TwitterApiError({ message: "FxTwitter unavailable" })),
+    handlers: [http.get("https://api.fxtwitter.com/status/42/en", () => HttpResponse.error())],
   },
   {
+    // The parent of a reply is unavailable, so neither the video card nor the fallback image can be built.
     failure: "render error",
-    renderFails: true,
-    result: Effect.succeed(
-      new FxEmbedTweet({
-        author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
-        created_at: "2026-10-18",
-        created_timestamp: 1_792_310_400,
-        id: "42",
-        likes: 0,
-        replies: 0,
-        retweets: 0,
-        text: "Video text",
-        url: "https://x.com/i/status/42",
-      }),
-    ),
+    handlers: [
+      http.get("https://api.fxtwitter.com/status/42/en", () =>
+        HttpResponse.json({ code: 200, message: "OK", tweet: { ...tweet42, replying_to_status: "41" } }),
+      ),
+      http.get("https://api.fxtwitter.com/status/41/en", () => HttpResponse.error()),
+    ],
   },
-])("test_preserves_video_and_offers_retry_when_%j", async (params) => {
-  spyOn(TwitterApi, "getFxTweet").mockReturnValue(params.result);
-
-  if (params.renderFails) {
-    spyOn(tweetImages, "generateTweetVideo").mockReturnValue(Effect.fail(new Error("ffmpeg failed")));
-    spyOn(tweetImages, "generateTweetImage").mockReturnValue(Effect.fail(new Error("image render failed")));
-  }
+])("test_preserves_video_and_offers_retry_when_$failure", async (params) => {
+  TestNetwork.network.use(...params.handlers);
 
   Reflect.set(
     prisma.video,
@@ -404,29 +438,11 @@ test.each([
 
 // Product rule: when video-card rendering fails on Add description or Change theme, fall back to a static tweet image.
 test("test_falls_back_to_tweet_image_when_video_card_render_fails", async () => {
-  spyOn(TwitterApi, "getFxTweet").mockReturnValue(
-    Effect.succeed(
-      new FxEmbedTweet({
-        author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
-        created_at: "2026-10-18",
-        created_timestamp: 1_792_310_400,
-        id: "42",
-        likes: 0,
-        replies: 0,
-        retweets: 0,
-        text: "Video text",
-        url: "https://x.com/i/status/42",
-      }),
+  // The tweet carries no video, so the video card cannot render and the real image card is the fallback.
+  TestNetwork.network.use(
+    http.get("https://api.fxtwitter.com/status/42/en", () =>
+      HttpResponse.json({ code: 200, message: "OK", tweet: tweet42 }),
     ),
-  );
-  spyOn(tweetImages, "generateTweetVideo").mockReturnValue(Effect.fail(new Error("ffmpeg failed")));
-  spyOn(tweetImages, "generateTweetImage").mockReturnValue(
-    Effect.succeed({
-      buffer: Buffer.from("fallback-jpg"),
-      failedUrls: [],
-      height: 1200,
-      width: 1100,
-    }),
   );
   Reflect.set(
     prisma.video,
@@ -487,32 +503,58 @@ test.each([
   { storedText: "", fetchedText: "" },
   { storedText: "Cached description", fetchedText: "" },
 ])("test_keeps_description_toggle_reversible_when_%j", async (params) => {
-  spyOn(TwitterApi, "getFxTweet").mockReturnValue(
-    Effect.succeed(
-      new FxEmbedTweet({
-        author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
-        created_at: "2026-10-18",
-        created_timestamp: 1_792_310_400,
-        id: "42",
-        likes: 0,
-        replies: 0,
-        retweets: 0,
-        text: params.fetchedText,
-        url: "https://x.com/i/status/42",
+  const avatarJpg = await sharp({ create: { background: "#ffffff", channels: 3, height: 16, width: 16 } })
+    .jpeg()
+    .toBuffer();
+
+  // A 1-second clip that the real ffmpeg pipeline composites into the card.
+  const sourceVideo = Bun.spawnSync([
+    "ffmpeg",
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=0x00ff00:s=160x90:d=1:r=24",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-movflags",
+    "frag_keyframe+empty_moov",
+    "-f",
+    "mp4",
+    "pipe:1",
+  ]).stdout;
+
+  TestNetwork.network.use(
+    http.get("https://api.fxtwitter.com/status/42/en", () =>
+      HttpResponse.json({
+        code: 200,
+        message: "OK",
+        tweet: {
+          ...tweet42,
+          author: { ...tweet42.author, avatar_url: "https://pbs.twimg.com/avatar.jpg" },
+          media: {
+            videos: [
+              {
+                height: 1024,
+                thumbnail_url: "",
+                type: "video",
+                url: "https://video.twimg.com/video.mp4",
+                width: 576,
+              },
+            ],
+          },
+          text: params.fetchedText,
+        },
       }),
     ),
+    http.get("https://pbs.twimg.com/avatar.jpg", () => new HttpResponse(avatarJpg)),
+    http.get("https://video.twimg.com/video.mp4", () => new HttpResponse(sourceVideo)),
   );
 
-  const renderSpy = spyOn(tweetImages, "generateTweetVideo").mockImplementation((_tweetId, theme = "light") =>
-    Effect.succeed({
-      buffer: Buffer.from(`rendered-${theme}-mp4`),
-      duration: 33,
-      failedUrls: [],
-      height: 1400,
-      thumbnail: Buffer.from(`thumb-${theme}-jpg`),
-      width: 1100,
-    }),
-  );
+  const renderSpy = spyOn(tweetImages, "generateTweetVideo");
 
   const video = {
     id: "stored-video",
@@ -558,10 +600,13 @@ test.each([
   expect(sent[1]?.payload).toMatchObject({
     reply_markup: { inline_keyboard: [[{ callback_data: "video:rendering", text: "Rendering...⏳" }]] },
   });
+  const renderedMeta = await runtime.runPromise(readCachedTweetVideoMeta("42", "light"));
+
   expect(sent[2]?.payload).toMatchObject({
     media: {
-      duration: 33,
-      height: 1400,
+      // The 1-second source clip, composited into the 550 px card at 2x scale.
+      duration: 1,
+      height: renderedMeta?.height,
       supports_streaming: true,
       type: "video",
       width: 1100,

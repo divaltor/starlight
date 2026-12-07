@@ -33,7 +33,11 @@ export default defineConfig({
   ],
   // Re-declared on the root so dependency analyzers (Knip) see the JS
   // plugins; oxlint loads them from the extended presets either way.
-  jsPlugins: [...jsPlugins.jsPlugins, ...shadcn.jsPlugins],
+  jsPlugins: [
+    ...jsPlugins.jsPlugins,
+    ...shadcn.jsPlugins,
+    { name: "landmines-testing", specifier: "@interfere/landmines/testing" },
+  ],
   settings: jsPluginSettings,
   rules: {
     // Full React Doctor coverage (parity with `bunx react-doctor`), so the
@@ -147,6 +151,10 @@ export default defineConfig({
     // and consumers import it by name. Star imports of internal modules are
     // forbidden; apps/web keeps `import * as React` (shadcn/ui convention).
     "import/no-namespace": "error",
+    // Tests run real code; doubles that replace behavior and raised timeouts
+    // hide the bugs TESTING.md asks tests to find.
+    "landmines-testing/no-test-doubles": "error",
+    "landmines-testing/no-flake-masking": "error",
     // shadcn/ui's CardFooter styles itself for a `border-t` divider through
     // its `[.border-t]:pt-*` hook, so that class is part of its contract.
     "shadcn/no-restyle": [

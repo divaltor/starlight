@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import { prisma } from "@starlight/utils";
 import { Bot, BotError } from "grammy";
 import { logger } from "@/logger";
@@ -13,8 +13,6 @@ afterEach(() => {
 });
 
 test("test_propagates_downstream_error_once_when_chat_member_is_cached", async () => {
-  spyOn(logger, "warn").mockImplementation(() => {});
-
   Reflect.set(
     prisma.chatMember,
     "findUnique",

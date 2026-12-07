@@ -1,20 +1,16 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { Effect } from "effect";
+import { expect, test } from "bun:test";
 import { Bot } from "grammy";
+import { http, HttpResponse } from "msw";
 import sharp from "sharp";
 import tweetImageHandler from "@/handlers/tweet-image";
 import { logger } from "@/logger";
-import { FxEmbedTweet } from "@/services/fxembed/types";
-import { TwitterApi } from "@/services/twitter-api";
+import { runtime } from "@/services/runtime";
+import { readCachedTweetVideoMeta } from "@/services/tweet/tweet-image.service";
 import { s3 } from "@/storage";
+import { TestNetwork } from "@/test-utils/network";
 import type { Context } from "@/types";
 
-const renderModule = await import("@/services/render");
-const tweetImageService = await import("@/services/tweet/tweet-image.service");
-
-afterEach(() => {
-  mock.restore();
-});
+TestNetwork.install();
 
 // Product rule: /quote command is removed and must not trigger any response.
 test("test_ignores_removed_quote_command", async () => {
@@ -41,8 +37,8 @@ test("test_ignores_removed_quote_command", async () => {
 test.each([{ outcome: "success" as const }, { outcome: "failure" as const }])(
   "test_handles_inline_video_placeholder_and_in_place_edit_on_$outcome",
   async (params) => {
-    const tweet = new FxEmbedTweet({
-      author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
+    const tweet = {
+      author: { avatar_url: "https://pbs.twimg.com/avatar.jpg", id: "1", name: "Author", screen_name: "author" },
       created_at: "2026-11-26",
       created_timestamp: 1_795_651_800,
       id: "2125713695233970521",
@@ -62,54 +58,42 @@ test.each([{ outcome: "success" as const }, { outcome: "failure" as const }])(
       retweets: 2,
       text: "Video tweet",
       url: "https://x.com/author/status/2125713695233970521",
-    });
+    };
 
-    const placeholderJpg = await sharp({ create: { background: "#ffffff", channels: 3, height: 16, width: 16 } })
+    const imageJpg = await sharp({ create: { background: "#ffffff", channels: 3, height: 16, width: 16 } })
       .jpeg()
       .toBuffer();
 
-    spyOn(TwitterApi, "getFxTweet").mockReturnValue(Effect.succeed(tweet));
-    spyOn(renderModule, "renderTweetImage").mockResolvedValue({
-      buffer: placeholderJpg,
-      failedUrls: [],
-      height: 1914,
-      width: 1100,
-    });
-    spyOn(s3, "write").mockResolvedValue(0);
+    // A 1-second clip renders for real; bytes ffmpeg cannot decode make the real render fail.
+    const sourceVideo =
+      params.outcome === "success"
+        ? Bun.spawnSync([
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x00ff00:s=160x90:d=1:r=24",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "frag_keyframe+empty_moov",
+            "-f",
+            "mp4",
+            "pipe:1",
+          ]).stdout
+        : Buffer.from("not an mp4");
 
-    let rendered = false;
-
-    spyOn(tweetImageService, "readCachedTweetVideoMeta").mockImplementation((_tweetId, theme) =>
-      Effect.succeed(
-        rendered
-          ? {
-              duration: 141,
-              height: 1914,
-              mp4Path: `tweets/v4/2125713695233970521/${theme}.mp4`,
-              sizeBytes: 8_700_000,
-              thumbnailPath: `tweets/v4/2125713695233970521/${theme}-video-thumb.jpg`,
-              width: 1100,
-            }
-          : null,
+    TestNetwork.network.use(
+      http.get("https://api.fxtwitter.com/status/2125713695233970521/en", () =>
+        HttpResponse.json({ code: 200, message: "OK", tweet }),
       ),
+      http.get("https://pbs.twimg.com/:image", () => new HttpResponse(imageJpg)),
+      http.get("https://video.twimg.com/video.mp4", () => new HttpResponse(sourceVideo)),
     );
-
-    spyOn(tweetImageService, "generateTweetVideo").mockImplementation(() => {
-      if (params.outcome === "failure") {
-        return Effect.fail(new Error("ffmpeg failed"));
-      }
-
-      rendered = true;
-
-      return Effect.succeed({
-        buffer: Buffer.from("mp4"),
-        duration: 141,
-        failedUrls: [],
-        height: 1914,
-        thumbnail: placeholderJpg,
-        width: 1100,
-      });
-    });
 
     const sent: { method: string; payload: unknown }[] = [];
     const testBot = createTestBot(sent);
@@ -160,13 +144,16 @@ test.each([{ outcome: "success" as const }, { outcome: "failure" as const }])(
     });
 
     if (params.outcome === "success") {
+      const renderedMeta = await runtime.runPromise(readCachedTweetVideoMeta("2125713695233970521", "light"));
+
       expect(sent.map((entry) => entry.method)).toEqual(["editMessageMedia"]);
       expect(sent[0]?.payload).toMatchObject({
         inline_message_id: "inline-msg-1",
         media: {
           caption: "https://x.com/i/status/2125713695233970521",
-          duration: 141,
-          height: 1914,
+          // The 1-second source clip, composited into the 550 px card at 2x scale.
+          duration: 1,
+          height: renderedMeta?.height,
           supports_streaming: true,
           type: "video",
           width: 1100,
@@ -185,7 +172,7 @@ test.each([{ outcome: "success" as const }, { outcome: "failure" as const }])(
 
 // Product rule: already-cached video cards skip the placeholder and return direct inline video results.
 test("test_returns_cached_inline_video_cards_directly", async () => {
-  const tweet = new FxEmbedTweet({
+  const tweet = {
     author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
     created_at: "2026-11-26",
     created_timestamp: 1_795_651_800,
@@ -206,18 +193,20 @@ test("test_returns_cached_inline_video_cards_directly", async () => {
     retweets: 0,
     text: "Cached video tweet",
     url: "https://x.com/author/status/99",
-  });
+  };
 
-  spyOn(TwitterApi, "getFxTweet").mockReturnValue(Effect.succeed(tweet));
-  spyOn(tweetImageService, "readCachedTweetVideoMeta").mockImplementation((_tweetId, theme) =>
-    Effect.succeed({
-      duration: 20,
-      height: 1200,
-      mp4Path: `tweets/v4/99/${theme}.mp4`,
-      sizeBytes: 3_000_000,
-      thumbnailPath: `tweets/v4/99/${theme}-video-thumb.jpg`,
-      width: 1100,
-    }),
+  // Both themes were rendered and cached by an earlier request.
+  await Promise.all(
+    ["light", "dark"].map(
+      async (theme) =>
+        await s3.write(
+          `tweets/v4/99/${theme}-video.json`,
+          JSON.stringify({ duration: 20, height: 1200, sizeBytes: 3_000_000, width: 1100 }),
+        ),
+    ),
+  );
+  TestNetwork.network.use(
+    http.get("https://api.fxtwitter.com/status/99/en", () => HttpResponse.json({ code: 200, message: "OK", tweet })),
   );
 
   const sent: { method: string; payload: unknown }[] = [];

@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Harness, Storage } from "@earendil-works/pi-durable";
+import type { Storage } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@starlight/utils/generated/prisma/client";
@@ -26,15 +26,20 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
   const originalClose = storage.close.bind(storage);
   const drained = Promise.withResolvers<null>();
 
-  // Preserve the in-memory store across sessions, with controllable connection cleanup.
+  // Controllable connection cleanup: MemoryStorage closes instantly, a Postgres pool drains.
+  // oxlint-disable-next-line landmines-testing/no-test-doubles -- MemoryStorage has no slow pool drain; holding close open is the only way to observe callers waiting while cleanup is in progress.
   const close = spyOn(storage, "close").mockImplementation(async () => {
     await drained.promise;
   });
 
   let available = true;
 
+  // oxlint-disable-next-line landmines-testing/no-test-doubles -- the suite runs without a Postgres server; this stands in for reconnecting to the same database while it is (un)reachable.
   const open = spyOn(postgres, "openNodePostgresStorage").mockImplementation(async () => {
     if (!available) throw new Error("storage unavailable");
+
+    // A new connection to the same database: reopen the store the dropped one closed.
+    Object.assign(storage, { closed: false });
 
     return await Promise.resolve(storage);
   });
@@ -134,28 +139,32 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
     ),
   );
 
-  // Capture the actual harness without replacing its commits, reads or close behavior.
+  // Observe the harness the service opens most recently.
   const durable = await import("@earendil-works/pi-durable");
-  const originalOpen = durable.Harness.open.bind(durable.Harness);
-  let harness: Harness;
+  const opened = spyOn(durable.Harness, "open");
 
-  const opened = spyOn(durable.Harness, "open").mockImplementation(async (...args) => {
-    harness = await originalOpen(...args);
+  const latestHarness = async () => {
+    const result = opened.mock.results.at(-1);
 
-    return harness;
-  });
+    if (result?.type !== "return") throw new Error("harness not opened");
+
+    return await result.value;
+  };
 
   try {
     await Effect.runPromise(
       Effect.gen(function* () {
         const conversation = yield* Conversation.Service;
         yield* conversation.admit(input);
+        const first = yield* Effect.promise(latestHarness);
         available = false;
-        const failedRead = spyOn(storage, "findDocument").mockRejectedValueOnce(new Error("connection dropped"));
+        // Drop the connection: the real store now rejects every call.
+        yield* Effect.promise(async () => {
+          await originalClose(BACKGROUND_CONTEXT);
+        });
         yield* Effect.tryPromise(
-          async () => await harness.snapshot(LaneDoc.index, "uncached-lane", BACKGROUND_CONTEXT),
+          async () => await first.snapshot(LaneDoc.index, "uncached-lane", BACKGROUND_CONTEXT),
         ).pipe(Effect.exit);
-        failedRead.mockRestore();
         const history = yield* Effect.forkChild(conversation.recent(key));
 
         const admission = yield* Effect.forkChild(
@@ -169,7 +178,7 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
         expect(history.pollUnsafe()).toBeUndefined();
 
         drained.resolve(null);
-        yield* Effect.promise(async () => await harness.closed);
+        yield* Effect.promise(async () => await first.closed);
         yield* TestClock.adjust("20 seconds");
         expect(admission.pollUnsafe()).toBeUndefined();
         expect(history.pollUnsafe()).toBeUndefined();
@@ -182,6 +191,8 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
           "Keep this message",
           "After recovery",
         ]);
+
+        const harness = yield* Effect.promise(latestHarness);
 
         const index = yield* Effect.promise(
           async () => await harness.snapshot(LaneDoc.index, ConversationKey.format(key), BACKGROUND_CONTEXT),
@@ -198,11 +209,12 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
         expect(lane?.pending.map((item) => item.payload.text)).toEqual(["Keep this message", "After recovery"]);
 
         available = false;
-        const failedAgain = spyOn(storage, "findDocument").mockRejectedValueOnce(new Error("connection dropped again"));
+        yield* Effect.promise(async () => {
+          await originalClose(BACKGROUND_CONTEXT);
+        });
         yield* Effect.tryPromise(
           async () => await harness.snapshot(LaneDoc.index, "another-uncached-lane", BACKGROUND_CONTEXT),
         ).pipe(Effect.exit);
-        failedAgain.mockRestore();
 
         const timedAdmission = yield* Effect.forkChild(
           conversation
