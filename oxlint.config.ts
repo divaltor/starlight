@@ -1,4 +1,5 @@
 // Ultracite oxlint rules (applied).
+import { strict } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "oxlint";
 
 import { ALL_REACT_DOCTOR_RULES } from "oxlint-plugin-react-doctor";
@@ -12,7 +13,7 @@ import tanstack from "ultracite/oxlint/tanstack";
 import tanstackJsPlugins from "ultracite/oxlint/tanstack/js-plugins";
 
 export default defineConfig({
-  extends: [core, react, tanstack, jsPlugins, tanstackJsPlugins, antiSlop, shadcn],
+  extends: [core, react, tanstack, jsPlugins, tanstackJsPlugins, antiSlop, shadcn, strict],
   options: { typeAware: true },
   ignorePatterns: [
     ...(core.ignorePatterns ?? []),
@@ -45,6 +46,16 @@ export default defineConfig({
     // rules are whole-tree file scans and no-ops under oxlint. Spread first;
     // repo-specific overrides below keep precedence.
     ...ALL_REACT_DOCTOR_RULES,
+    // Effect diagnostics from @effect/tsgo (`strict`), minus rules that only add noise here:
+    // `effect/http` is marked unstable in v4 yet is the only HTTP client; JSON numbers can't be
+    // NaN, so `Schema.Finite` adds nothing over `Schema.Number`; tagged errors are already
+    // discriminated by `_tag`, so a brand type argument on every class is ceremony.
+    "effecttsgo/unstable-api-usage": "off",
+    "effecttsgo/schema-number": "off",
+    "effecttsgo/schema-class-missing-brand": "off",
+    // `unicorn/no-array-for-each` already covers `Array#forEach`; this one also flags `Effect.forEach`,
+    // which `effecttsgo/all-of-map-to-for-each` asks for.
+    "github/array-foreach": "off",
     // Disabled because they conflict with repo conventions: function
     // declarations, the utils barrel re-exporting Prisma, and single-line
     // guard clauses. (`sort-keys` is already off in

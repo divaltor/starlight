@@ -280,8 +280,9 @@ export namespace Model {
         const result = generated.result;
         const stepUsage = result.steps.map((step) => Usage.normalizeStep(step.usage, step.providerMetadata));
 
-        yield* Effect.all(
-          result.steps.map((step, index) =>
+        yield* Effect.forEach(
+          result.steps,
+          (step, index) =>
             Effect.logInfo("Model step completed").pipe(
               Effect.annotateLogs({
                 actualModel: step.response.modelId,
@@ -301,7 +302,7 @@ export namespace Model {
                 upstreamProvider: Usage.upstreamProvider(step.providerMetadata),
               }),
             ),
-          ),
+          { discard: true },
         );
 
         if (stepUsage.some((usage) => usage.inputTokens === null)) {

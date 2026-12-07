@@ -22,6 +22,7 @@
     }
   },
   "scripts": {
+    "prepare": "effect-tsgo patch --no-typescript --oxlint",
     "lint": "oxlint --fix && ast-grep scan -c script/ast-grep/sgconfig.yml apps/server/src apps/starlight/src packages/api/src && turbo lint",
     "typecheck": "turbo typecheck",
     "test": "turbo test && bun run typecheck && bun run lint && bun run test:ast-grep-rules",
@@ -44,6 +45,7 @@
   "dependencies": {},
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",
+    "@effect/tsgo": "0.76.0",
     "@interfere/landmines": "0.1.1",
     "@shadcn/lint": "0.2.5",
     "@types/bun": "1.4.5",

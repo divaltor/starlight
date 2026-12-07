@@ -44,7 +44,7 @@ export const classificationWorker = new Worker<PhotoJobData>(
       return;
     }
 
-    const { photoId, userId, requestId: incomingRequestId } = Schema.decodeUnknownSync(PhotoJobData)(job.data);
+    const { photoId, userId, requestId: incomingRequestId } = Schema.decodeSync(PhotoJobData)(job.data);
 
     const requestId =
       incomingRequestId === undefined || incomingRequestId === "" ? Bun.randomUUIDv7() : incomingRequestId;

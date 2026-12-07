@@ -167,7 +167,7 @@ async function probeVideo(videoPath: string): Promise<VideoProbe> {
     FFPROBE_TIMEOUT_MS,
   );
 
-  const parsed = Schema.decodeUnknownOption(FfprobeOutput)(stdout);
+  const parsed = Schema.decodeOption(FfprobeOutput)(stdout);
 
   if (Option.isNone(parsed)) {
     return { audioBitrate: null, audioCodec: null, duration: 1, fps: null };

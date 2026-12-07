@@ -141,11 +141,11 @@ async function admitMessage(
       // Telegram extraction is branch-heavy by protocol shape but remains one boundary normalization.
       // oxlint-disable-next-line eslint/complexity
       return yield* Effect.gen(function* attempt() {
-        const references = yield* Effect.all(Media.fromTelegramMessage(message).map(media.ingest), {
+        const references = yield* Effect.forEach(Media.fromTelegramMessage(message), media.ingest, {
           concurrency: "unbounded",
         }).pipe(Effect.mapError(mediaAdmissionError));
 
-        const repliedMedia = yield* Effect.all(Media.fromTelegramMessage(replyTo).map(media.ingest), {
+        const repliedMedia = yield* Effect.forEach(Media.fromTelegramMessage(replyTo), media.ingest, {
           concurrency: "unbounded",
         }).pipe(Effect.mapError(mediaAdmissionError));
 

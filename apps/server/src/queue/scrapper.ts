@@ -109,7 +109,7 @@ function collectTimelineTweets(
 export const scrapperWorker = new Worker<ScrapperJobData>(
   FEED_SCRAPPER_QUEUE,
   async (job) => {
-    const data = Schema.decodeUnknownSync(ScrapperJobData)(job.data);
+    const data = Schema.decodeSync(ScrapperJobData)(job.data);
     const { userId } = data;
 
     logger.info({ userId, cursor: data.cursor, jobData: data }, "Scraping timeline");

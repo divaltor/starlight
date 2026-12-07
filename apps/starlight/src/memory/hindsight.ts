@@ -160,11 +160,10 @@ export namespace Hindsight {
         (submission.operation_id === null || submission.operation_id === undefined ? [] : [submission.operation_id]);
 
       if (operationIds.length === 0) {
-        yield* Effect.fail(HindsightError.fromCause("Hindsight async retain returned no operation ID", submission));
+        return yield* HindsightError.fromCause("Hindsight async retain returned no operation ID", submission);
       }
 
-      // oxlint-disable-next-line github/array-foreach -- Effect.forEach, not Array.prototype.forEach
-      yield* Effect.forEach(operationIds, (operationId) => waitForOperation(input.bankId, operationId), {
+      return yield* Effect.forEach(operationIds, (operationId) => waitForOperation(input.bankId, operationId), {
         concurrency: "unbounded",
         discard: true,
       }).pipe(
@@ -228,11 +227,9 @@ export namespace Hindsight {
       if (initial.status === "completed") return yield* Effect.void;
 
       if (initial.status !== "failed") {
-        return yield* Effect.fail(
-          HindsightError.fromCause(
-            `Hindsight operation ${operationId} ${initial.status}: ${initial.error_message}`,
-            initial.error_message,
-          ),
+        return yield* HindsightError.fromCause(
+          `Hindsight operation ${operationId} ${initial.status}: ${initial.error_message}`,
+          initial.error_message,
         );
       }
 
@@ -250,19 +247,15 @@ export namespace Hindsight {
       );
 
       if (retry.data === undefined) {
-        return yield* Effect.fail(
-          HindsightError.fromCause(`Hindsight operation ${operationId} retry failed`, retry.error),
-        );
+        return yield* HindsightError.fromCause(`Hindsight operation ${operationId} retry failed`, retry.error);
       }
 
       const retried = yield* poll;
 
       if (retried.status !== "completed") {
-        return yield* Effect.fail(
-          HindsightError.fromCause(
-            `Hindsight operation ${operationId} ${retried.status}: ${retried.error_message}`,
-            retried.error_message,
-          ),
+        return yield* HindsightError.fromCause(
+          `Hindsight operation ${operationId} ${retried.status}: ${retried.error_message}`,
+          retried.error_message,
         );
       }
 

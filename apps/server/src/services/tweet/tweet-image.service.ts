@@ -64,81 +64,81 @@ export function selectBestVideoUrl(video: FxEmbedVideo, targetWidth = VIDEO_SLOT
   return byBitrate[0]?.url ?? video.url;
 }
 
-const getMosaicDimensions = Effect.fn("getMosaicDimensions")(
-  (mosaic: FxEmbedMosaicPhoto): Effect.Effect<{ width: number; height: number }> =>
-    Effect.gen(function* () {
-      const hasWidth = (mosaic.width ?? 0) !== 0 && !Number.isNaN(mosaic.width);
-      const hasHeight = (mosaic.height ?? 0) !== 0 && !Number.isNaN(mosaic.height);
+export class TweetMediaError extends Schema.TaggedError<TweetMediaError>()("TweetMediaError", {
+  cause: Schema.optional(Schema.Defect()),
+  message: Schema.String,
+}) {}
 
-      if (hasWidth && hasHeight) {
-        return { width: mosaic.width!, height: mosaic.height! };
+const getMosaicDimensions = Effect.fn("getMosaicDimensions")(function* getMosaicDimensions(mosaic: FxEmbedMosaicPhoto) {
+  const hasWidth = (mosaic.width ?? 0) !== 0 && !Number.isNaN(mosaic.width);
+  const hasHeight = (mosaic.height ?? 0) !== 0 && !Number.isNaN(mosaic.height);
+
+  if (hasWidth && hasHeight) {
+    return { width: mosaic.width!, height: mosaic.height! };
+  }
+
+  return yield* Effect.tryPromise({
+    try: async () => {
+      // Abort signal bounds headers AND body; ky's `timeout` alone only
+      // covers time-to-headers, so arrayBuffer() could hang on a stalled stream.
+      const response = await http(mosaic.formats.jpeg, {
+        signal: AbortSignal.timeout(MOSAIC_METADATA_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch mosaic: ${response.status}`);
       }
 
-      return yield* Effect.tryPromise({
-        try: async () => {
-          // Abort signal bounds headers AND body; ky's `timeout` alone only
-          // covers time-to-headers, so arrayBuffer() could hang on a stalled stream.
-          const response = await http(mosaic.formats.jpeg, {
-            signal: AbortSignal.timeout(MOSAIC_METADATA_TIMEOUT_MS),
-          });
+      const buffer = Buffer.from(await response.arrayBuffer());
+      const metadata = await new Bun.Image(buffer).metadata();
 
-          if (!response.ok) {
-            throw new Error(`Failed to fetch mosaic: ${response.status}`);
-          }
+      if (!metadata.width || !metadata.height) {
+        throw new Error("Missing metadata");
+      }
 
-          const buffer = Buffer.from(await response.arrayBuffer());
-          const metadata = await new Bun.Image(buffer).metadata();
+      return { width: metadata.width, height: metadata.height };
+    },
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to read mosaic dimensions" }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Failed to read mosaic dimensions", {
+        error,
+        url: mosaic.formats.jpeg,
+      }),
+    ),
+    Effect.orElseSucceed(() => ({ width: 1200, height: 900 })),
+  );
+});
 
-          if (!metadata.width || !metadata.height) {
-            throw new Error("Missing metadata");
-          }
+const mapMediaData = Effect.fn("mapMediaData")(function* mapMediaData(media: FxEmbedTweet["media"]) {
+  if (!media) {
+    return null;
+  }
 
-          return { width: metadata.width, height: metadata.height };
-        },
-        catch: (error) => error,
-      }).pipe(
-        Effect.tapError((error) =>
-          Effect.logWarning("Failed to read mosaic dimensions", {
-            error,
-            url: mosaic.formats.jpeg,
-          }),
-        ),
-        Effect.orElseSucceed(() => ({ width: 1200, height: 900 })),
-      );
-    }),
-);
+  let mosaic: NonNullable<TweetData["media"]>["mosaic"];
 
-const mapMediaData = Effect.fn("mapMediaData")((media: FxEmbedTweet["media"]): Effect.Effect<TweetData["media"]> =>
-  Effect.gen(function* () {
-    if (!media) {
-      return null;
-    }
-
-    let mosaic: NonNullable<TweetData["media"]>["mosaic"];
-
-    if (media.mosaic) {
-      const dimensions = yield* getMosaicDimensions(media.mosaic);
-      mosaic = {
-        url: media.mosaic.url ?? media.mosaic.formats.jpeg,
-        width: dimensions.width,
-        height: dimensions.height,
-        formats: media.mosaic.formats,
-      };
-    }
-
-    return {
-      mosaic,
-      photos: media.photos?.map((p) => ({ url: p.url, width: p.width, height: p.height })),
-      videos: media.videos?.map((v) => ({
-        height: v.height,
-        thumbnailUrl: v.thumbnail_url,
-        type: v.type,
-        url: selectBestVideoUrl(v),
-        width: v.width,
-      })),
+  if (media.mosaic) {
+    const dimensions = yield* getMosaicDimensions(media.mosaic);
+    mosaic = {
+      url: media.mosaic.url ?? media.mosaic.formats.jpeg,
+      width: dimensions.width,
+      height: dimensions.height,
+      formats: media.mosaic.formats,
     };
-  }),
-);
+  }
+
+  return {
+    mosaic,
+    photos: media.photos?.map((p) => ({ url: p.url, width: p.width, height: p.height })),
+    videos: media.videos?.map((v) => ({
+      height: v.height,
+      thumbnailUrl: v.thumbnail_url,
+      type: v.type,
+      url: selectBestVideoUrl(v),
+      width: v.width,
+    })),
+  } satisfies TweetData["media"];
+});
 
 function buildTweetData(tweet: FxEmbedTweet, replyingTo?: string): Effect.Effect<TweetData> {
   return Effect.gen(function* () {
@@ -211,139 +211,129 @@ function fetchReplyChain(
   });
 }
 
-export const prepareTweetData = Effect.fn("prepareTweetData")(
-  (
-    tweetId: string,
-    fetchedTweet?: FxEmbedTweet,
-  ): Effect.Effect<TweetData, TwitterApi.TwitterApiError | Error, TwitterApi.Service> =>
-    Effect.gen(function* () {
-      const twitterApi = yield* TwitterApi.Service;
-      const tweet = fetchedTweet ?? (yield* twitterApi.getFxTweet(tweetId, TWEET_IMAGE_TRANSLATION_LANGUAGE));
+export const prepareTweetData = Effect.fn("prepareTweetData")(function* prepareTweetData(
+  tweetId: string,
+  fetchedTweet?: FxEmbedTweet,
+) {
+  const twitterApi = yield* TwitterApi.Service;
+  const tweet = fetchedTweet ?? (yield* twitterApi.getFxTweet(tweetId, TWEET_IMAGE_TRANSLATION_LANGUAGE));
 
-      if (!tweet) {
-        yield* Effect.logWarning("Could not fetch tweet", { tweetId });
+  if (!tweet) {
+    yield* Effect.logWarning("Could not fetch tweet", { tweetId });
 
-        return yield* Effect.fail(new Error("Tweet not found"));
-      }
+    return yield* new TweetMediaError({ message: "Tweet not found" });
+  }
 
-      let replyChain: TweetData[] = [];
-      let hasMoreInChain = false;
+  let replyChain: TweetData[] = [];
+  let hasMoreInChain = false;
 
-      if (
-        tweet.replying_to_status !== undefined &&
-        tweet.replying_to_status !== null &&
-        tweet.replying_to_status !== ""
-      ) {
-        const chainResult = yield* fetchReplyChain(tweet.replying_to_status);
-        replyChain = chainResult.chain;
-        hasMoreInChain = chainResult.hasMore;
-      }
+  if (tweet.replying_to_status !== undefined && tweet.replying_to_status !== null && tweet.replying_to_status !== "") {
+    const chainResult = yield* fetchReplyChain(tweet.replying_to_status);
+    replyChain = chainResult.chain;
+    hasMoreInChain = chainResult.hasMore;
+  }
 
-      const base = yield* buildTweetData(tweet, replyChain.length > 0 ? (tweet.replying_to ?? undefined) : undefined);
+  const base = yield* buildTweetData(tweet, replyChain.length > 0 ? (tweet.replying_to ?? undefined) : undefined);
 
-      return {
-        ...base,
-        replyChain,
-        hasMoreInChain,
-      };
-    }),
-);
+  return {
+    ...base,
+    replyChain,
+    hasMoreInChain,
+  } satisfies TweetData;
+});
 
 export type TweetImageResult = RenderResult;
 
-export const generateTweetImage = Effect.fn("generateTweetImage")(
-  (
-    tweetId: string,
-    theme: Theme = "light",
-    fetchedTweet?: FxEmbedTweet,
-  ): Effect.Effect<RenderResult, TwitterApi.TwitterApiError | Error, TwitterApi.Service> =>
-    Effect.gen(function* () {
-      const s3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${theme}.jpg`;
-      const s3File = s3.file(s3Path);
+export const generateTweetImage = Effect.fn("generateTweetImage")(function* generateTweetImage(
+  tweetId: string,
+  theme: Theme = "light",
+  fetchedTweet?: FxEmbedTweet,
+) {
+  const s3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${theme}.jpg`;
+  const s3File = s3.file(s3Path);
 
-      const cachedResult = yield* Effect.tryPromise({
-        try: async () => {
-          if (await s3File.exists()) {
-            const buffer = Buffer.from(await s3File.arrayBuffer());
-            const metadata = await new Bun.Image(buffer).metadata();
+  const cachedResult = yield* Effect.tryPromise({
+    try: async () => {
+      if (await s3File.exists()) {
+        const buffer = Buffer.from(await s3File.arrayBuffer());
+        const metadata = await new Bun.Image(buffer).metadata();
 
-            return {
-              buffer,
-              failedUrls: [],
-              width: metadata.width ?? 1100,
-              height: metadata.height ?? 1200,
-            } satisfies RenderResult;
-          }
-
-          return null;
-        },
-        catch: (error) => error,
-      }).pipe(
-        Effect.tapError((error) =>
-          Effect.logWarning("Failed to read cached image from S3, falling back to API", {
-            error,
-            tweetId,
-            theme,
-            s3Path,
-          }),
-        ),
-        Effect.orElseSucceed(() => null),
-      );
-
-      if (cachedResult) {
-        yield* Effect.logDebug("Found cached tweet image in S3", { tweetId, theme, s3Path });
-
-        return cachedResult;
+        return {
+          buffer,
+          failedUrls: [],
+          width: metadata.width ?? 1100,
+          height: metadata.height ?? 1200,
+        } satisfies RenderResult;
       }
 
-      const tweetData = yield* prepareTweetData(tweetId, fetchedTweet);
+      return null;
+    },
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to read cached tweet image" }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Failed to read cached image from S3, falling back to API", {
+        error,
+        tweetId,
+        theme,
+        s3Path,
+      }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
 
-      yield* Effect.logDebug("Rendering tweet image", { tweetId, theme });
+  if (cachedResult) {
+    yield* Effect.logDebug("Found cached tweet image in S3", { tweetId, theme, s3Path });
 
-      const result = yield* Effect.tryPromise({
-        try: async () => await renderTweetImage(tweetData, theme),
-        catch: (error) => new Error(`Failed to render tweet image: ${String(error)}`),
-      });
+    return cachedResult;
+  }
 
-      // A card that lost an image to a transient fetch must not become the
-      // cached result: every later theme toggle or lookup would serve the hole.
-      if (result.failedUrls.length > 0) {
-        yield* Effect.logWarning("Skipping S3 write for tweet image with failed image fetches", {
-          failedUrls: result.failedUrls,
-          s3Path,
-          theme,
-          tweetId,
-        });
+  const tweetData = yield* prepareTweetData(tweetId, fetchedTweet);
 
-        return result;
-      }
+  yield* Effect.logDebug("Rendering tweet image", { tweetId, theme });
 
-      const uploaded = yield* Effect.tryPromise({
-        try: async () => {
-          await s3.write(s3Path, result.buffer, { type: "image/jpeg" });
+  const result = yield* Effect.tryPromise({
+    try: async () => await renderTweetImage(tweetData, theme),
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to render tweet image" }),
+  });
 
-          return true;
-        },
-        catch: (error) => error,
-      }).pipe(
-        Effect.tapError((error) =>
-          Effect.logWarning("Failed to upload rendered image to S3", {
-            error,
-            tweetId,
-            theme,
-            s3Path,
-          }),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
+  // A card that lost an image to a transient fetch must not become the
+  // cached result: every later theme toggle or lookup would serve the hole.
+  if (result.failedUrls.length > 0) {
+    yield* Effect.logWarning("Skipping S3 write for tweet image with failed image fetches", {
+      failedUrls: result.failedUrls,
+      s3Path,
+      theme,
+      tweetId,
+    });
 
-      if (uploaded) {
-        yield* Effect.logDebug("Uploaded rendered tweet image to S3", { tweetId, theme, s3Path });
-      }
+    return result;
+  }
 
-      return result;
-    }),
-);
+  const uploaded = yield* Effect.tryPromise({
+    try: async () => {
+      await s3.write(s3Path, result.buffer, { type: "image/jpeg" });
+
+      return true;
+    },
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to upload rendered tweet image" }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Failed to upload rendered image to S3", {
+        error,
+        tweetId,
+        theme,
+        s3Path,
+      }),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+
+  if (uploaded) {
+    yield* Effect.logDebug("Uploaded rendered tweet image to S3", { tweetId, theme, s3Path });
+  }
+
+  return result;
+});
 
 export type TweetVideoResult = RenderVideoResult;
 
@@ -355,47 +345,47 @@ function tweetVideoS3Paths(tweetId: string, theme: Theme) {
   };
 }
 
-export const readCachedTweetVideoMeta = Effect.fn("readCachedTweetVideoMeta")(
-  (tweetId: string, theme: Theme): Effect.Effect<CachedTweetVideoMeta | null> =>
-    Effect.gen(function* () {
-      const paths = tweetVideoS3Paths(tweetId, theme);
-      const metaFile = s3.file(paths.metaPath);
+export const readCachedTweetVideoMeta = Effect.fn("readCachedTweetVideoMeta")(function* readCachedTweetVideoMeta(
+  tweetId: string,
+  theme: Theme,
+) {
+  const paths = tweetVideoS3Paths(tweetId, theme);
+  const metaFile = s3.file(paths.metaPath);
 
-      return yield* Effect.tryPromise({
-        try: async () => {
-          if (!(await metaFile.exists())) {
-            return null;
-          }
+  return yield* Effect.tryPromise({
+    try: async () => {
+      if (!(await metaFile.exists())) {
+        return null;
+      }
 
-          const decoded = Schema.decodeUnknownOption(TweetVideoMetaSchema)(await metaFile.text());
+      const decoded = Schema.decodeOption(TweetVideoMetaSchema)(await metaFile.text());
 
-          if (Option.isNone(decoded)) {
-            return null;
-          }
+      if (Option.isNone(decoded)) {
+        return null;
+      }
 
-          return {
-            duration: decoded.value.duration,
-            height: decoded.value.height,
-            mp4Path: paths.mp4Path,
-            sizeBytes: decoded.value.sizeBytes,
-            thumbnailPath: paths.thumbnailPath,
-            width: decoded.value.width,
-          } satisfies CachedTweetVideoMeta;
-        },
-        catch: (error) => error,
-      }).pipe(
-        Effect.tapError((error) =>
-          Effect.logWarning("Failed to read cached tweet video metadata from S3", {
-            error,
-            metaPath: paths.metaPath,
-            theme,
-            tweetId,
-          }),
-        ),
-        Effect.orElseSucceed(() => null),
-      );
-    }),
-);
+      return {
+        duration: decoded.value.duration,
+        height: decoded.value.height,
+        mp4Path: paths.mp4Path,
+        sizeBytes: decoded.value.sizeBytes,
+        thumbnailPath: paths.thumbnailPath,
+        width: decoded.value.width,
+      } satisfies CachedTweetVideoMeta;
+    },
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to read cached tweet video metadata" }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Failed to read cached tweet video metadata from S3", {
+        error,
+        metaPath: paths.metaPath,
+        theme,
+        tweetId,
+      }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+});
 
 async function readCachedTweetVideoFromS3(tweetId: string, theme: Theme): Promise<RenderVideoResult | null> {
   const paths = tweetVideoS3Paths(tweetId, theme);
@@ -405,7 +395,7 @@ async function readCachedTweetVideoFromS3(tweetId: string, theme: Theme): Promis
     return null;
   }
 
-  const decoded = Schema.decodeUnknownOption(TweetVideoMetaSchema)(await metaFile.text());
+  const decoded = Schema.decodeOption(TweetVideoMetaSchema)(await metaFile.text());
 
   if (Option.isNone(decoded)) {
     return null;
@@ -478,14 +468,14 @@ function startRenderBothThemes(
   tweetId: string,
   tweetData: TweetData,
   fetchedTweet: FxEmbedTweet | undefined,
-): Effect.Effect<Map<Theme, RenderVideoResult>, Error> {
+): Effect.Effect<Map<Theme, RenderVideoResult>, TweetMediaError> {
   return Effect.gen(function* () {
     const existing = inFlightTweetVideoRenders.get(tweetId);
 
     if (existing) {
       return yield* Effect.tryPromise({
         try: async () => await existing,
-        catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        catch: (cause) => new TweetMediaError({ cause, message: "Failed to render tweet video" }),
       });
     }
 
@@ -493,7 +483,7 @@ function startRenderBothThemes(
     const videoUrl = embeddable?.video.url;
 
     if (!embeddable || videoUrl === undefined || videoUrl === "") {
-      return yield* Effect.fail(new Error("Tweet has no video"));
+      return yield* new TweetMediaError({ message: "Tweet has no video" });
     }
 
     const fallbackUrl =
@@ -534,7 +524,7 @@ function startRenderBothThemes(
 
     return yield* Effect.tryPromise({
       try: async () => await renderPromise,
-      catch: (error) => new Error(`Failed to render tweet video: ${String(error)}`),
+      catch: (cause) => new TweetMediaError({ cause, message: "Failed to render tweet video" }),
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
@@ -545,49 +535,46 @@ function startRenderBothThemes(
   });
 }
 
-export const generateTweetVideo = Effect.fn("generateTweetVideo")(
-  (
-    tweetId: string,
-    theme: Theme = "light",
-    fetchedTweet?: FxEmbedTweet,
-  ): Effect.Effect<RenderVideoResult, TwitterApi.TwitterApiError | Error, TwitterApi.Service> =>
-    Effect.gen(function* () {
-      const cachedResult = yield* Effect.tryPromise({
-        try: async () => await readCachedTweetVideoFromS3(tweetId, theme),
-        catch: (error) => error,
-      }).pipe(
-        Effect.tapError((error) =>
-          Effect.logWarning("Failed to read cached tweet video from S3, falling back to render", {
-            error,
-            theme,
-            tweetId,
-          }),
-        ),
-        Effect.orElseSucceed(() => null),
-      );
+export const generateTweetVideo = Effect.fn("generateTweetVideo")(function* generateTweetVideo(
+  tweetId: string,
+  theme: Theme = "light",
+  fetchedTweet?: FxEmbedTweet,
+) {
+  const cachedResult = yield* Effect.tryPromise({
+    try: async () => await readCachedTweetVideoFromS3(tweetId, theme),
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to read cached tweet video" }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Failed to read cached tweet video from S3, falling back to render", {
+        error,
+        theme,
+        tweetId,
+      }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
 
-      if (cachedResult) {
-        yield* Effect.logDebug("Found cached tweet video in S3", { theme, tweetId });
+  if (cachedResult) {
+    yield* Effect.logDebug("Found cached tweet video in S3", { theme, tweetId });
 
-        return cachedResult;
-      }
+    return cachedResult;
+  }
 
-      const tweetData = yield* prepareTweetData(tweetId, fetchedTweet);
-      const videos = yield* startRenderBothThemes(tweetId, tweetData, fetchedTweet);
-      const result = videos.get(theme);
+  const tweetData = yield* prepareTweetData(tweetId, fetchedTweet);
+  const videos = yield* startRenderBothThemes(tweetId, tweetData, fetchedTweet);
+  const result = videos.get(theme);
 
-      if (!result) {
-        return yield* Effect.fail(new Error(`Failed to render tweet video for theme ${theme}`));
-      }
+  if (!result) {
+    return yield* new TweetMediaError({ message: `Failed to render tweet video for theme ${theme}` });
+  }
 
-      if (result.failedUrls.length > 0) {
-        yield* Effect.logWarning("Skipped S3 write for tweet video with failed image fetches", {
-          failedUrls: result.failedUrls,
-          theme,
-          tweetId,
-        });
-      }
+  if (result.failedUrls.length > 0) {
+    yield* Effect.logWarning("Skipped S3 write for tweet video with failed image fetches", {
+      failedUrls: result.failedUrls,
+      theme,
+      tweetId,
+    });
+  }
 
-      return result;
-    }),
-);
+  return result;
+});

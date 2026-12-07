@@ -178,7 +178,7 @@ export namespace Conversation {
             await run(memory.flush(ConversationKey.toDb(key)));
           },
           loadMedia: async (references) => {
-            const loaded = await run(Effect.all(references.map(media.load), { concurrency: "unbounded" }));
+            const loaded = await run(Effect.forEach(references, media.load, { concurrency: "unbounded" }));
 
             return loaded.filter(Predicate.isNotNull);
           },

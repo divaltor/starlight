@@ -47,7 +47,8 @@ declare global {
   namespace PrismaJson {
     type TweetType = Tweet;
 
-    type ClassificationType = typeof Classification.Type;
+    // oxlint-disable-next-line sonarjs/redundant-type-aliases -- prisma-json-types-generator resolves fields by alias name
+    type ClassificationType = Classification;
 
     type MessageEntitiesType = MessageEntity[];
 

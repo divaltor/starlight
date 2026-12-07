@@ -15,10 +15,9 @@ composer.on("guest_message:text", async (ctx) => {
       const chatTools = yield* ChatTools.Service;
       const media = yield* Media.Service;
 
-      const repliedMedia = yield* Effect.all(
-        Media.fromTelegramMessage(ctx.guestMessage.reply_to_message).map((source) =>
-          media.ingest(source).pipe(Effect.flatMap(media.load)),
-        ),
+      const repliedMedia = yield* Effect.forEach(
+        Media.fromTelegramMessage(ctx.guestMessage.reply_to_message),
+        (source) => media.ingest(source).pipe(Effect.flatMap(media.load)),
         { concurrency: "unbounded" },
       );
 
