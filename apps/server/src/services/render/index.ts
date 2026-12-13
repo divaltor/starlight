@@ -105,7 +105,38 @@ export type { Theme } from "@/services/render/themes";
 
 export type { RenderVideoResult } from "@/services/render/video";
 
-const FONT_FAMILIES = ["Inter", "Noto Sans", "Noto Sans CJK", "Noto Sans Math"];
+// Takumi never reads system fonts, so every script a tweet can contain needs its own font here.
+const SCRIPT_FONTS = [
+  "Arabic",
+  "Hebrew",
+  "Devanagari",
+  "Bengali",
+  "Tamil",
+  "Telugu",
+  "Kannada",
+  "Malayalam",
+  "Gujarati",
+  "Gurmukhi",
+  "Sinhala",
+  "Thai",
+  "Lao",
+  "Khmer",
+  "Myanmar",
+  "Georgian",
+  "Armenian",
+  "Ethiopic",
+].map((script) => ({ name: `Noto Sans ${script}`, file: `NotoSans${script}-Regular.ttf` }));
+
+const FONTS: { name: string; weight?: number; file: string }[] = [
+  { name: "Inter", weight: 400, file: "Inter-Regular.ttf" },
+  { name: "Inter", weight: 700, file: "Inter-Bold.ttf" },
+  { name: "Noto Sans", file: "NotoSans-Regular.ttf" },
+  { name: "Noto Sans CJK", file: "NotoSansCJKsc-Regular.otf" },
+  ...SCRIPT_FONTS,
+  { name: "Noto Sans Math", file: "NotoSansMath-Regular.ttf" },
+];
+
+const FONT_FAMILIES = [...new Set(FONTS.map((font) => font.name))];
 const IMAGE_FETCH_TIMEOUT_MS = 5000;
 const IMAGE_FETCH_ATTEMPTS = 2;
 
@@ -137,17 +168,10 @@ let rendererPromise: Promise<Renderer> | null = null;
 async function getRenderer(): Promise<Renderer> {
   rendererPromise ??= (async () => {
     const renderer = new Renderer();
-    // Fonts live next to the process working directory (see apps/server README);
-    // Takumi never reads system fonts, so every family below ships in the repo.
+    // Fonts live next to the process working directory (see apps/server README).
     const fontPath = path.join(process.cwd(), "assets", "fonts");
     await Promise.all(
-      [
-        { name: "Inter", weight: 400, file: "Inter-Regular.ttf" },
-        { name: "Inter", weight: 700, file: "Inter-Bold.ttf" },
-        { name: "Noto Sans", file: "NotoSans-Regular.ttf" },
-        { name: "Noto Sans CJK", file: "NotoSansCJKsc-Regular.otf" },
-        { name: "Noto Sans Math", file: "NotoSansMath-Regular.ttf" },
-      ].map(async (font) => {
+      FONTS.map(async (font) => {
         try {
           const data = await Bun.file(path.join(fontPath, font.file)).arrayBuffer();
           await renderer.registerFont({ name: font.name, weight: font.weight, data });
