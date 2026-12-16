@@ -65,7 +65,9 @@ html {
 	scrollbar-gutter: stable;
 }
 
-@theme {
+/* inline: a :root declaration would resolve --fade-in-delay to 0s there,
+   so every floating photo would fade in at once. */
+@theme inline {
 	--ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
 	--animate-fade-in: fade-in 0.7s ease-in-out var(--fade-in-delay, 0s) both;
 
