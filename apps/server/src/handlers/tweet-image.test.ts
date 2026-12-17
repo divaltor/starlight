@@ -113,7 +113,7 @@ test.each([{ outcome: "success" as const }, { outcome: "failure" as const }])(
       inline_query_id: "iq-1",
       results: [
         {
-          caption: "⏳ Rendering video...\n\nhttps://x.com/i/status/2125713695233970521",
+          caption: "https://x.com/i/status/2125713695233970521",
           id: "tweet_vid:2125713695233970521:light",
           reply_markup: {
             inline_keyboard: [[{ callback_data: "tweet_vid:rendering", text: "⏳ Rendering video..." }]],
@@ -121,7 +121,7 @@ test.each([{ outcome: "success" as const }, { outcome: "failure" as const }])(
           type: "photo",
         },
         {
-          caption: "⏳ Rendering video...\n\nhttps://x.com/i/status/2125713695233970521",
+          caption: "https://x.com/i/status/2125713695233970521",
           id: "tweet_vid:2125713695233970521:dark",
           reply_markup: {
             inline_keyboard: [[{ callback_data: "tweet_vid:rendering", text: "⏳ Rendering video..." }]],

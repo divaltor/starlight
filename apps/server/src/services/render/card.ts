@@ -67,35 +67,46 @@ export function formatTweetTimestamp(createdAt: Date): string {
   return format(createdAt, "h:mm\u00A0a · MMM\u00A0d, yyyy");
 }
 
+// Tweets whose video plays inside the card; onSlot receives each one's media box.
+export interface VideoEmbed {
+  onSlot: (target: TweetData, node: Node) => void;
+  targets: ReadonlySet<TweetData>;
+}
+
 export interface BuildCardParams {
   colors: ThemeColors;
   failedUrls: Set<string>;
-  onVideoSlot?: (node: Node) => void;
   tweet: TweetData;
-  videoTarget?: TweetData;
+  video?: VideoEmbed;
 }
 
 export interface EmbeddableVideo {
   target: TweetData;
-  video: NonNullable<NonNullable<TweetData["media"]>["videos"]>[number];
+  video: NonNullable<NonNullable<TweetData["media"]>["videos"]>[number] & { url: string };
 }
 
-export function findEmbeddableVideo(tweet: TweetData): EmbeddableVideo | null {
-  const mainMedia = getFirstMedia(tweet.media);
+// Each extra video adds a download and an ffmpeg decoder, and splits the same size budget.
+const MAX_EMBEDDED_VIDEOS = 4;
 
-  if (mainMedia?.type === "video" || mainMedia?.type === "gif") {
-    return { target: tweet, video: mainMedia };
-  }
+// Ordered by priority: the main tweet, its quote, then the reply chain with each item's quote.
+export function findEmbeddableVideos(tweet: TweetData): EmbeddableVideo[] {
+  const chainTweets = (tweet.replyChain ?? []).flatMap((chainTweet) => [chainTweet, chainTweet.quote]);
 
-  if (tweet.quote) {
-    const quoteMedia = getFirstMedia(tweet.quote.media);
+  return [tweet, tweet.quote, ...chainTweets]
+    .flatMap((target) => {
+      if (target == null) {
+        return [];
+      }
 
-    if (quoteMedia?.type === "video" || quoteMedia?.type === "gif") {
-      return { target: tweet.quote, video: quoteMedia };
-    }
-  }
+      const media = getFirstMedia(target.media);
 
-  return null;
+      if ((media?.type !== "video" && media?.type !== "gif") || media.url === undefined || media.url === "") {
+        return [];
+      }
+
+      return [{ target, video: { ...media, url: media.url } }];
+    })
+    .slice(0, MAX_EMBEDDED_VIDEOS);
 }
 
 export function findNodePath(root: Node, target: Node): number[] | null {
@@ -124,7 +135,11 @@ export function findNodePath(root: Node, target: Node): number[] | null {
 // box carries explicit pixel geometry — the same numbers the canvas renderer used.
 export function buildTweetCard(params: BuildCardParams): Node {
   const chain = params.tweet.replyChain ?? [];
-  const chainNodes = chain.map((chainTweet) => replyChainItem(params.colors, params.failedUrls, chainTweet));
+
+  const chainNodes = chain.map((chainTweet) =>
+    replyChainItem(params.colors, params.failedUrls, chainTweet, params.video),
+  );
+
   const dots = chain.length > 0 && params.tweet.hasMoreInChain === true ? [dotsIndicator(params.colors)] : [];
 
   const tail: Node[] = [
@@ -142,14 +157,7 @@ export function buildTweetCard(params: BuildCardParams): Node {
       ),
       style: { marginTop: LAYOUT.AVATAR_GAP },
     }),
-    ...tweetExtrasNodes(
-      params.colors,
-      CARD_WIDTH_INNER,
-      params.failedUrls,
-      params.tweet,
-      params.videoTarget,
-      params.onVideoSlot,
-    ),
+    ...tweetExtrasNodes(params.colors, CARD_WIDTH_INNER, params.failedUrls, params.tweet, params.video),
     ...(params.tweet.quote
       ? [
           quoteBox(
@@ -158,8 +166,7 @@ export function buildTweetCard(params: BuildCardParams): Node {
             CARD_WIDTH_INNER,
             params.tweet.quote,
             hasTweetExtras(params.tweet),
-            params.videoTarget,
-            params.onVideoSlot,
+            params.video,
           ),
         ]
       : []),
@@ -536,7 +543,7 @@ function translationBadge(language: string, colors: ThemeColors, fontSize: numbe
   ];
 }
 
-function replyChainItem(colors: ThemeColors, failedUrls: Set<string>, tweet: TweetData): Node {
+function replyChainItem(colors: ThemeColors, failedUrls: Set<string>, tweet: TweetData, video?: VideoEmbed): Node {
   const avatar = avatarOrFallback(tweet.authorAvatarUrl, LAYOUT.AVATAR_SIZE, colors, failedUrls);
 
   // Reply avatars must not take space in the flex column and push the chain down.
@@ -588,9 +595,9 @@ function replyChainItem(colors: ThemeColors, failedUrls: Set<string>, tweet: Twe
             ),
             style: { marginTop: LAYOUT.TEXT_GAP },
           }),
-          ...tweetExtrasNodes(colors, CHAIN_CONTENT_WIDTH, failedUrls, tweet),
+          ...tweetExtrasNodes(colors, CHAIN_CONTENT_WIDTH, failedUrls, tweet, video),
           ...(tweet.quote
-            ? [quoteBox(colors, failedUrls, CHAIN_CONTENT_WIDTH, tweet.quote, hasTweetExtras(tweet))]
+            ? [quoteBox(colors, failedUrls, CHAIN_CONTENT_WIDTH, tweet.quote, hasTweetExtras(tweet), video)]
             : []),
         ],
         style: { width: CHAIN_CONTENT_WIDTH },
@@ -633,14 +640,19 @@ function tweetExtrasNodes(
   contentWidth: number,
   failedUrls: Set<string>,
   tweet: TweetData,
-  videoTarget?: TweetData,
-  onVideoSlot?: (node: Node) => void,
+  video?: VideoEmbed,
 ): Node[] {
   const media = getFirstMedia(tweet.media);
-  const embedVideo = tweet === videoTarget && (media?.type === "video" || media?.type === "gif");
+
+  const onVideoSlot =
+    video?.targets.has(tweet) === true
+      ? (node: Node) => {
+          video.onSlot(tweet, node);
+        }
+      : undefined;
 
   return [
-    ...(media ? [mediaBlock(colors, contentWidth, media, failedUrls, embedVideo, onVideoSlot)] : []),
+    ...(media ? [mediaBlock(colors, contentWidth, media, failedUrls, onVideoSlot)] : []),
     ...(tweet.article ? [articleBlock(colors, contentWidth, tweet.article)] : []),
     ...(tweet.card ? [linkCardBlock(colors, contentWidth, tweet.card, failedUrls)] : []),
   ];
@@ -658,8 +670,7 @@ function quoteBox(
   outerWidth: number,
   quote: TweetData,
   hasPrecedingExtra: boolean,
-  videoTarget?: TweetData,
-  onVideoSlot?: (node: Node) => void,
+  video?: VideoEmbed,
 ): Node {
   const innerWidth = outerWidth - QUOTE_PADDING * 2;
   const textWidth = innerWidth - QUOTE_AVATAR_SIZE - LAYOUT.AVATAR_GAP;
@@ -706,7 +717,7 @@ function quoteBox(
     }),
   ];
 
-  children.push(...tweetExtrasNodes(colors, innerWidth, failedUrls, quote, videoTarget, onVideoSlot));
+  children.push(...tweetExtrasNodes(colors, innerWidth, failedUrls, quote, video));
 
   return box({
     style: {
@@ -873,7 +884,6 @@ function mediaBlock(
   contentWidth: number,
   media: MediaItem,
   failedUrls: Set<string>,
-  embedVideo = false,
   onVideoSlot?: (node: Node) => void,
 ): Node {
   const unavailable = failedUrls.has(getMediaImageUrl(media));
@@ -900,13 +910,11 @@ function mediaBlock(
               style: { height, objectFit: "cover", width: contentWidth },
             }),
           ]),
-      ...(isVideo && !embedVideo && !unavailable ? [playButtonOverlay(contentWidth, height)] : []),
+      ...(isVideo && onVideoSlot === undefined && !unavailable ? [playButtonOverlay(contentWidth, height)] : []),
     ],
   });
 
-  if (embedVideo) {
-    onVideoSlot?.(node);
-  }
+  onVideoSlot?.(node);
 
   return node;
 }

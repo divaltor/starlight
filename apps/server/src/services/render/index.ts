@@ -9,10 +9,10 @@ import {
   buildTweetCard,
   collectRemoteImageSrcs,
   collectTweetImageUrls,
-  findEmbeddableVideo,
   findNodePath,
   stripUnavailableImages,
 } from "@/services/render/card";
+import type { EmbeddableVideo } from "@/services/render/card";
 import { LAYOUT } from "@/services/render/layout";
 import { themes } from "@/services/render/themes";
 import type { Theme } from "@/services/render/themes";
@@ -93,11 +93,15 @@ export interface RenderedCardSurface {
   failedUrls: string[];
   height: number;
   png: Buffer;
-  videoSlot: VideoSlotBox | null;
+  videoSlots: Map<TweetData, VideoSlotBox>;
   width: number;
 }
 
-export { findEmbeddableVideo } from "@/services/render/card";
+export interface VideoSource extends EmbeddableVideo {
+  path: string;
+}
+
+export { findEmbeddableVideos } from "@/services/render/card";
 
 export type { EmbeddableVideo } from "@/services/render/card";
 
@@ -255,25 +259,28 @@ export async function renderCardSurface(params: {
   prefetchedMedia?: { failedUrls: Set<string>; mediaBytes: Map<string, Uint8Array> };
   theme: Theme;
   tweet: TweetData;
-  videoTarget?: TweetData;
+  videoTargets?: ReadonlySet<TweetData>;
 }): Promise<RenderedCardSurface> {
   const renderer = await getRenderer();
   const colors = themes[params.theme];
   const { failedUrls, mediaBytes } = params.prefetchedMedia ?? (await prefetchTweetMedia(params.tweet));
-
-  let videoSlotNode: Node | null = null;
+  const slotNodes = new Map<TweetData, Node>();
 
   let node: Node = buildTweetCard({
     colors,
     failedUrls,
-    onVideoSlot: (slot) => {
-      videoSlotNode = slot;
-    },
     tweet: params.tweet,
-    videoTarget: params.videoTarget,
+    video: params.videoTargets
+      ? {
+          onSlot: (target, slot) => {
+            slotNodes.set(target, slot);
+          },
+          targets: params.videoTargets,
+        }
+      : undefined,
   });
 
-  const videoSlotPath = videoSlotNode === null ? null : findNodePath(node, videoSlotNode);
+  const slotPaths = [...slotNodes].map(([target, slotNode]) => [target, findNodePath(node, slotNode)] as const);
 
   node = extractEmojis(node, "twemoji");
 
@@ -291,7 +298,14 @@ export async function renderCardSurface(params: {
   const measured = await renderer.measure(node, { fontFamilies: FONT_FAMILIES, width });
   const rawHeight = Math.ceil(measured.height);
   const height = params.evenHeight === true ? rawHeight + (rawHeight % 2) : rawHeight;
-  const videoSlot = videoSlotPath === null ? null : resolveMeasuredSlot(measured, videoSlotPath);
+
+  const videoSlots = new Map(
+    slotPaths.flatMap(([target, slotPath]) => {
+      const slot = slotPath === null ? null : resolveMeasuredSlot(measured, slotPath);
+
+      return slot === null ? [] : [[target, slot] as const];
+    }),
+  );
 
   const png = await renderer.render(node, {
     fontFamilies: FONT_FAMILIES,
@@ -305,7 +319,7 @@ export async function renderCardSurface(params: {
     failedUrls: [...failedUrls],
     height,
     png,
-    videoSlot,
+    videoSlots,
     width,
   };
 }
@@ -334,18 +348,18 @@ export async function renderTweetImage(tweet: TweetData, theme: Theme): Promise<
 
 export async function renderTweetVideoThemes(
   tweet: TweetData,
-  videoPath: string,
+  sources: readonly VideoSource[],
   requestedThemes: readonly Theme[] = ["light", "dark"],
 ): Promise<Map<Theme, RenderVideoResult>> {
-  const embeddable = findEmbeddableVideo(tweet);
-
-  if (!embeddable) {
+  if (sources.length === 0) {
     throw new Error("Tweet has no embeddable video");
   }
 
   const mediaUrls = collectTweetImageUrls(tweet);
   const mediaBytes = await prefetchImages(mediaUrls);
   const failedUrls = new Set([...mediaUrls].filter((url) => !mediaBytes.has(url)));
+  const videoTargets = new Set(sources.map((source) => source.target));
+  const thumbnailUrls = new Set(sources.map((source) => source.video.thumbnailUrl));
 
   const surfaces = await Promise.all(
     requestedThemes.map(async (theme) => ({
@@ -354,42 +368,38 @@ export async function renderTweetVideoThemes(
         prefetchedMedia: { failedUrls, mediaBytes },
         theme,
         tweet,
-        videoTarget: embeddable.target,
+        videoTargets,
       }),
       theme,
     })),
   );
 
   const first = surfaces[0]?.surface;
+  // Sources come in priority order, so the first real video (never a silent GIF) owns the soundtrack.
+  const audioIndex = sources.findIndex((source) => source.video.type === "video");
 
-  if (!first?.videoSlot) {
+  const videos = sources.flatMap((source, index) => {
+    const slot = first?.videoSlots.get(source.target);
+
+    return slot ? [{ audio: index === audioIndex, path: source.path, slot }] : [];
+  });
+
+  if (!first || videos.length !== sources.length) {
     throw new Error("Could not locate video slot in tweet card layout");
   }
 
   return await compositeTweetVideos({
     borderRadius: LAYOUT.MEDIA_BORDER_RADIUS * SCALE_FACTOR,
     height: first.height,
-    slot: first.videoSlot,
     variants: surfaces.map((entry) => ({
       background: themes[entry.theme].background,
-      // The live video replaces its own thumbnail, so a failed thumbnail fetch does not degrade the rendered video card.
-      failedUrls: entry.surface.failedUrls.filter((url) => url !== embeddable.video.thumbnailUrl),
+      // Live videos replace their own thumbnails, so a failed thumbnail fetch does not degrade the rendered video card.
+      failedUrls: entry.surface.failedUrls.filter((url) => !thumbnailUrls.has(url)),
       key: entry.theme,
       png: entry.surface.png,
-      thumbnailFailed: entry.surface.failedUrls.includes(embeddable.video.thumbnailUrl),
+      thumbnailFailed: entry.surface.failedUrls.some((url) => thumbnailUrls.has(url)),
     })),
-    videoPath,
+    videos,
     width: first.width,
   });
-}
-
-export async function renderTweetVideo(tweet: TweetData, theme: Theme, videoPath: string): Promise<RenderVideoResult> {
-  const results = await renderTweetVideoThemes(tweet, videoPath, [theme]);
-  const rendered = results.get(theme);
-
-  if (!rendered) {
-    throw new Error(`Missing rendered video for theme ${theme}`);
-  }
-
-  return rendered;
 }

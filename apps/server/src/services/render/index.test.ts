@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import sharp from "sharp";
+import type { TweetData } from "@/services/render";
 
 test("falls back when an image URL returns invalid bytes", async () => {
   const { renderTweetImage } = await import("@/services/render");
@@ -193,7 +194,7 @@ async function countPixels(buffer: Buffer, predicate: (pixel: [number, number, n
 test.each(["main", "quote"] as const)(
   "test_embeds_video_into_card_without_play_button_when_video_is_in_%s",
   async (placement) => {
-    const { renderTweetVideo } = await import("@/services/render");
+    const { findEmbeddableVideos, renderTweetVideoThemes } = await import("@/services/render");
 
     const blue = await sharp({ create: { background: "#0000ff", channels: 3, height: 8, width: 8 } })
       .jpeg()
@@ -232,7 +233,9 @@ test.each(["main", "quote"] as const)(
       const base = server.url.toString();
 
       const videoMedia = {
-        videos: [{ height: 90, thumbnailUrl: `${base}thumb.jpg`, type: "video" as const, width: 160 }],
+        videos: [
+          { height: 90, thumbnailUrl: `${base}thumb.jpg`, type: "video" as const, url: `${base}v.mp4`, width: 160 },
+        ],
       };
 
       const tweet =
@@ -258,7 +261,9 @@ test.each(["main", "quote"] as const)(
               text: "Check this out",
             };
 
-      const result = await renderTweetVideo(tweet, "light", sourcePath);
+      const sources = findEmbeddableVideos(tweet).map((embeddable) => ({ ...embeddable, path: sourcePath }));
+      const results = await renderTweetVideoThemes(tweet, sources, ["light"]);
+      const result = results.get("light")!;
 
       expect(result.failedUrls).toEqual([]);
       expect(result.width % 2).toBe(0);
@@ -301,7 +306,7 @@ test.each(["main", "quote"] as const)(
 
 // Rendering both themes in one ffmpeg pass must produce distinct light and dark cards with the embedded video.
 test("test_renders_light_and_dark_video_themes_in_single_pass", async () => {
-  const { renderTweetVideoThemes } = await import("@/services/render");
+  const { findEmbeddableVideos, renderTweetVideoThemes } = await import("@/services/render");
 
   const blue = await sharp({ create: { background: "#0000ff", channels: 3, height: 8, width: 8 } })
     .jpeg()
@@ -337,15 +342,21 @@ test("test_renders_light_and_dark_video_themes_in_single_pass", async () => {
 
     const base = server.url.toString();
 
-    const results = await renderTweetVideoThemes(
-      {
-        authorAvatarUrl: `${base}avatar.jpg`,
-        authorName: "Test author",
-        authorUsername: "test",
-        media: { videos: [{ height: 90, thumbnailUrl: `${base}thumb.jpg`, type: "video", width: 160 }] },
-        text: "Both themes together",
+    const tweet = {
+      authorAvatarUrl: `${base}avatar.jpg`,
+      authorName: "Test author",
+      authorUsername: "test",
+      media: {
+        videos: [
+          { height: 90, thumbnailUrl: `${base}thumb.jpg`, type: "video" as const, url: `${base}v.mp4`, width: 160 },
+        ],
       },
-      sourcePath,
+      text: "Both themes together",
+    };
+
+    const results = await renderTweetVideoThemes(
+      tweet,
+      findEmbeddableVideos(tweet).map((embeddable) => ({ ...embeddable, path: sourcePath })),
     );
 
     const light = results.get("light")!;
@@ -374,6 +385,149 @@ test("test_renders_light_and_dark_video_themes_in_single_pass", async () => {
 
     expect(lightTop[0]!).toBeGreaterThan(220);
     expect(darkTop[0]!).toBeLessThan(40);
+  } finally {
+    await rm(tempDir, { force: true, recursive: true });
+    await server.stop(true);
+  }
+});
+
+// Product rule: every video on the card plays, shorter clips loop until the longest ends,
+// and only the main tweet's video supplies sound (GIFs are silent).
+test("test_plays_every_card_video_until_longest_ends_with_main_audio_when_main_and_quote_have_videos", async () => {
+  const { findEmbeddableVideos, renderTweetVideoThemes } = await import("@/services/render");
+
+  const blue = await sharp({ create: { background: "#0000ff", channels: 3, height: 8, width: 8 } })
+    .jpeg()
+    .toBuffer();
+
+  const server = Bun.serve({
+    port: 0,
+    fetch: () => new Response(blue, { headers: { "content-type": "image/jpeg" } }),
+  });
+
+  const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
+
+  try {
+    const mainPath = path.join(tempDir, "main.mp4");
+    const quotePath = path.join(tempDir, "quote.mp4");
+    const outPath = path.join(tempDir, "out.mp4");
+    const framePath = path.join(tempDir, "frame.png");
+
+    // Main: 1 s green video with sound. Quote: 3 s red GIF without sound.
+    expect(
+      Bun.spawnSync([
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=0x00ff00:s=160x90:d=1:r=24",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        mainPath,
+      ]).exitCode,
+    ).toBe(0);
+    expect(
+      Bun.spawnSync([
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=0xff0000:s=160x90:d=3:r=24",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        quotePath,
+      ]).exitCode,
+    ).toBe(0);
+
+    const base = server.url.toString();
+
+    const tweet = {
+      authorAvatarUrl: `${base}avatar.jpg`,
+      authorName: "Quoter",
+      authorUsername: "quoter",
+      media: {
+        videos: [
+          { height: 90, thumbnailUrl: `${base}main.jpg`, type: "video" as const, url: `${base}main.mp4`, width: 160 },
+        ],
+      },
+      quote: {
+        authorAvatarUrl: `${base}avatar.jpg`,
+        authorName: "Original",
+        authorUsername: "orig",
+        media: {
+          videos: [
+            { height: 90, thumbnailUrl: `${base}quote.jpg`, type: "gif" as const, url: `${base}quote.mp4`, width: 160 },
+          ],
+        },
+        text: "Quoted gif",
+      },
+      text: "Main video",
+    };
+
+    const paths = new Map<TweetData, string>([
+      [tweet, mainPath],
+      [tweet.quote, quotePath],
+    ]);
+
+    const sources = findEmbeddableVideos(tweet).map((embeddable) => ({
+      ...embeddable,
+      path: paths.get(embeddable.target)!,
+    }));
+
+    const results = await renderTweetVideoThemes(tweet, sources, ["light"]);
+    const result = results.get("light")!;
+
+    expect(result.duration).toBe(3);
+
+    await Bun.write(outPath, result.buffer);
+
+    // CSV prints one line per stream type, then the container duration.
+    const probeLines = Bun.spawnSync([
+      "ffprobe",
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration:stream=codec_type",
+      "-of",
+      "csv=p=0",
+      outPath,
+    ])
+      .stdout.toString()
+      .trim()
+      .split("\n");
+
+    expect(Number(probeLines.at(-1))).toBeGreaterThan(2.8);
+    expect(Number(probeLines.at(-1))).toBeLessThan(3.2);
+    expect(probeLines.slice(0, -1).toSorted()).toEqual(["audio", "video"]);
+
+    // At 2.5 s the 1 s main clip has looped twice, and both slots still show live video.
+    expect(
+      Bun.spawnSync(["ffmpeg", "-y", "-v", "error", "-ss", "2.5", "-i", outPath, "-frames:v", "1", framePath]).exitCode,
+    ).toBe(0);
+
+    const frame = Buffer.from(await Bun.file(framePath).arrayBuffer());
+    const greenPixels = await countPixels(frame, (pixel) => pixel[1] > 180 && pixel[0] < 80 && pixel[2] < 80);
+    const redPixels = await countPixels(frame, (pixel) => pixel[0] > 180 && pixel[1] < 80 && pixel[2] < 80);
+
+    expect(greenPixels).toBeGreaterThan(100_000);
+    expect(redPixels).toBeGreaterThan(50_000);
   } finally {
     await rm(tempDir, { force: true, recursive: true });
     await server.stop(true);

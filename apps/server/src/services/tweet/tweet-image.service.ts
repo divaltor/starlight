@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Option, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { findEmbeddableVideo, renderTweetImage, renderTweetVideoThemes, SCALE_FACTOR } from "@/services/render";
+import { findEmbeddableVideos, renderTweetImage, renderTweetVideoThemes, SCALE_FACTOR } from "@/services/render";
 import type { RenderResult, RenderVideoResult, TweetData } from "@/services/render";
 import { LAYOUT } from "@/services/render/layout";
 import type { FxEmbedMosaicPhoto, FxEmbedTweet, FxEmbedVideo } from "@/services/fxembed/types";
@@ -477,24 +477,34 @@ function startRenderBothThemes(
       });
     }
 
-    const embeddable = findEmbeddableVideo(tweetData);
-    const videoUrl = embeddable?.video.url;
+    const embeddables = findEmbeddableVideos(tweetData);
 
-    if (!embeddable || videoUrl === undefined || videoUrl === "") {
+    if (embeddables.length === 0) {
       return yield* new TweetMediaError({ message: "Tweet has no video" });
     }
 
-    const fallbackUrl =
-      embeddable.target === tweetData
-        ? fetchedTweet?.media?.videos?.at(0)?.url
-        : fetchedTweet?.quote?.media?.videos?.at(0)?.url;
+    // Only the main tweet and its quote come with the raw FxEmbed video URL to fall back to.
+    const fallbackMedia = new Map([
+      [tweetData, fetchedTweet?.media],
+      [tweetData.quote, fetchedTweet?.quote?.media],
+    ]);
 
     const renderPromise = (async (): Promise<Map<Theme, RenderVideoResult>> => {
       const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
       try {
-        const sourcePath = await downloadSourceVideo(videoUrl, fallbackUrl, tempDir);
-        const videos = await renderTweetVideoThemes(tweetData, sourcePath, ALL_THEMES);
+        const sources = await Promise.all(
+          embeddables.map(async (embeddable) => ({
+            ...embeddable,
+            path: await downloadSourceVideo(
+              embeddable.video.url,
+              fallbackMedia.get(embeddable.target)?.videos?.at(0)?.url,
+              tempDir,
+            ),
+          })),
+        );
+
+        const videos = await renderTweetVideoThemes(tweetData, sources, ALL_THEMES);
 
         await Promise.all(
           ALL_THEMES.map(async (theme) => {

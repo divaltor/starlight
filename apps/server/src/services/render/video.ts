@@ -22,18 +22,23 @@ export interface CompositeVideoVariant<Key extends string = string> {
   thumbnailFailed: boolean;
 }
 
-export interface CompositeTweetVideosParams<Key extends string = string> {
-  borderRadius: number;
-  height: number;
-  maxBytes?: number;
+export interface CompositeVideoInput {
+  audio: boolean;
+  path: string;
   slot: {
     height: number;
     width: number;
     x: number;
     y: number;
   };
+}
+
+export interface CompositeTweetVideosParams<Key extends string = string> {
+  borderRadius: number;
+  height: number;
+  maxBytes?: number;
   variants: readonly CompositeVideoVariant<Key>[];
-  videoPath: string;
+  videos: readonly CompositeVideoInput[];
   width: number;
 }
 
@@ -182,7 +187,7 @@ async function probeVideo(videoPath: string): Promise<VideoProbe> {
   return {
     audioBitrate: Number.isFinite(rawAudioBitrate) && rawAudioBitrate > 0 ? rawAudioBitrate : null,
     audioCodec: audioStream?.codec_name ?? null,
-    duration: Number.isFinite(rawDuration) && rawDuration > 0 ? Math.max(1, Math.round(rawDuration)) : 1,
+    duration: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 1,
     fps: parseFrameRate(videoStream?.avg_frame_rate) ?? parseFrameRate(videoStream?.r_frame_rate),
   };
 }
@@ -195,14 +200,17 @@ export async function compositeTweetVideos<Key extends string>(
   }
 
   const cutoutMask = Buffer.from(
-    `<svg width="${params.width}" height="${params.height}" xmlns="http://www.w3.org/2000/svg">` +
-      `<rect x="${params.slot.x}" y="${params.slot.y}" width="${params.slot.width}" height="${params.slot.height}" rx="${params.borderRadius}" ry="${params.borderRadius}" fill="white"/>` +
-      `</svg>`,
+    `<svg width="${params.width}" height="${params.height}" xmlns="http://www.w3.org/2000/svg">${params.videos
+      .map(
+        (video) =>
+          `<rect x="${video.slot.x}" y="${video.slot.y}" width="${video.slot.width}" height="${video.slot.height}" rx="${params.borderRadius}" ry="${params.borderRadius}" fill="white"/>`,
+      )
+      .join("")}</svg>`,
   );
 
   const prepared = await Promise.all(
     params.variants.map(async (variant) => {
-      // Flatten onto the theme background first so odd-height padding never leaves stray alpha outside the video slot.
+      // Flatten onto the theme background first so odd-height padding never leaves stray alpha outside the video slots.
       const opaqueCard = await sharp(variant.png)
         .flatten({ background: variant.background })
         .ensureAlpha()
@@ -218,15 +226,13 @@ export async function compositeTweetVideos<Key extends string>(
     }),
   );
 
-  // Keep pad offsets and scaled dimensions even for yuv420p; any 1px overscan is clipped by the exact alpha mask.
-  const padX = params.slot.x - (params.slot.x % 2);
-  const padY = params.slot.y - (params.slot.y % 2);
-  const rawScaleW = params.slot.width + (params.slot.x % 2) * 2;
-  const rawScaleH = params.slot.height + (params.slot.y % 2) * 2;
-  const scaleW = rawScaleW + (rawScaleW % 2);
-  const scaleH = rawScaleH + (rawScaleH % 2);
-
-  const probe = await probeVideo(params.videoPath);
+  const probes = await Promise.all(params.videos.map(async (video) => await probeVideo(video.path)));
+  // Every clip loops until the longest one ends.
+  const duration = Math.max(...probes.map((probe) => probe.duration));
+  const fps = Math.min(MAX_VIDEO_FPS, Math.max(...probes.map((probe) => probe.fps ?? MAX_VIDEO_FPS)));
+  const audioIndex = params.videos.findIndex((video) => video.audio);
+  const audioProbe = probes[audioIndex];
+  const audioCodec = audioProbe?.audioCodec ?? null;
   const tempDir = await mkdtemp(path.join(tmpdir(), "starlight-"));
 
   try {
@@ -241,50 +247,62 @@ export async function compositeTweetVideos<Key extends string>(
     );
 
     const maxBytes = params.maxBytes ?? MAX_RENDERED_VIDEO_BYTES;
-    const fpsFilter = probe.fps !== null && probe.fps > MAX_VIDEO_FPS + 0.5 ? `fps=${MAX_VIDEO_FPS},` : "";
-    const baseChain = `[0:v]${fpsFilter}scale=${scaleW}:${scaleH}:force_original_aspect_ratio=increase,crop=${scaleW}:${scaleH},pad=${params.width}:${params.height}:${padX}:${padY}:color=black`;
+
+    // Keep overlay offsets and scaled dimensions even for yuv420p; any 1px overscan is clipped by the exact alpha mask.
+    const videoSteps = params.videos.flatMap((video, idx) => {
+      const x = video.slot.x - (video.slot.x % 2);
+      const y = video.slot.y - (video.slot.y % 2);
+      const rawScaleW = video.slot.width + (video.slot.x % 2) * 2;
+      const rawScaleH = video.slot.height + (video.slot.y % 2) * 2;
+      const scaleW = rawScaleW + (rawScaleW % 2);
+      const scaleH = rawScaleH + (rawScaleH % 2);
+
+      return [
+        `[${idx}:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=increase,crop=${scaleW}:${scaleH}[src${idx}]`,
+        `[canvas${idx}][src${idx}]overlay=${x}:${y}[canvas${idx + 1}]`,
+      ];
+    });
 
     const encodePairs = async (targets: typeof filePairs, crf: number, targetMaxBytes: number): Promise<void> => {
       const budget = computeBitrateBudget({
-        audioBitrate: probe.audioBitrate,
-        audioCodec: probe.audioCodec,
-        duration: probe.duration,
+        audioBitrate: audioProbe?.audioBitrate ?? null,
+        audioCodec,
+        duration,
         maxBytes: targetMaxBytes,
       });
 
+      const overlayBase = params.videos.length;
       const splitPads = targets.map((_, idx) => `[bg${idx}]`).join("");
 
-      // Decode, scale, and pad the input video once, then split across every theme overlay in a single ffmpeg pass.
-      const filterSteps =
-        targets.length === 1
-          ? [
-              `${baseChain}[bg0]`,
-              "[1:v]format=yuva420p[ov0]",
-              "[bg0][ov0]overlay=0:0:eof_action=repeat:format=yuv420[v0]",
-            ]
-          : [
-              `${baseChain},split=${targets.length}${splitPads}`,
-              ...targets.flatMap((_, idx) => [
-                `[${idx + 1}:v]format=yuva420p[ov${idx}]`,
-                `[bg${idx}][ov${idx}]overlay=0:0:eof_action=repeat:format=yuv420[v${idx}]`,
-              ]),
-            ];
+      // Decode, scale, and place every input video once, then split across every theme overlay in a single ffmpeg pass.
+      const filterSteps = [
+        `color=c=black:s=${params.width}x${params.height}:r=${fps}:d=${duration}[canvas0]`,
+        ...videoSteps,
+        `[canvas${params.videos.length}]split=${targets.length}${splitPads}`,
+        ...targets.flatMap((_, idx) => [
+          `[${overlayBase + idx}:v]format=yuva420p[ov${idx}]`,
+          `[bg${idx}][ov${idx}]overlay=0:0:eof_action=repeat:format=yuv420[v${idx}]`,
+        ]),
+      ];
 
       const audioArgs =
-        probe.audioCodec === null
+        audioCodec === null
           ? []
           : [
               "-map",
-              "0:a?",
+              `${audioIndex}:a?`,
               ...(budget.audioCopy ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", `${budget.audioKbps}k`]),
             ];
 
-      const inputArgs = targets.flatMap((item) => ["-i", item.overlayPath]);
+      const videoInputArgs = params.videos.flatMap((video) => ["-stream_loop", "-1", "-i", video.path]);
+      const overlayInputArgs = targets.flatMap((item) => ["-i", item.overlayPath]);
 
       const outputArgs = targets.flatMap((item, idx) => [
         "-map",
         `[v${idx}]`,
         ...audioArgs,
+        "-t",
+        String(duration),
         "-c:v",
         "libx264",
         "-preset",
@@ -308,9 +326,8 @@ export async function compositeTweetVideos<Key extends string>(
           "-y",
           "-v",
           "error",
-          "-i",
-          params.videoPath,
-          ...inputArgs,
+          ...videoInputArgs,
+          ...overlayInputArgs,
           "-filter_complex",
           filterSteps.join(";"),
           ...outputArgs,
@@ -351,7 +368,7 @@ export async function compositeTweetVideos<Key extends string>(
           item.variant.key,
           {
             buffer,
-            duration: probe.duration,
+            duration: Math.max(1, Math.round(duration)),
             failedUrls: item.variant.failedUrls,
             height: params.height,
             thumbnail,
@@ -363,8 +380,9 @@ export async function compositeTweetVideos<Key extends string>(
 
     logger.debug(
       {
-        duration: probe.duration,
+        duration,
         height: params.height,
+        videoCount: params.videos.length,
         sizes: Object.fromEntries(entries.map(([key, value]) => [key, value.buffer.length])),
         width: params.width,
       },

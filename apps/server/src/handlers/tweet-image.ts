@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { Composer, GrammyError, InlineKeyboard, InlineQueryResultBuilder, InputFile } from "grammy";
 import sharp from "sharp";
 import env from "@/env";
-import { findEmbeddableVideo, renderTweetImage } from "@/services/render";
+import { findEmbeddableVideos, renderTweetImage } from "@/services/render";
 import type { RenderResult } from "@/services/render";
 import { runtime } from "@/services/runtime";
 import {
@@ -80,7 +80,7 @@ composer
       );
 
       const tweetData = await runtime.runPromise(prepareTweetData(tweetId, tweet ?? undefined));
-      const hasVideo = findEmbeddableVideo(tweetData) !== null;
+      const hasVideo = findEmbeddableVideos(tweetData).length > 0;
 
       if (hasVideo) {
         const [cachedLight, cachedDark] = await Promise.all([
@@ -284,7 +284,7 @@ async function uploadPendingInlineVideoPhoto(tweetId: string, theme: Theme, titl
   ]);
 
   return InlineQueryResultBuilder.photo(`tweet_vid:${tweetId}:${theme}`, `${env.BASE_CDN_URL}/${s3Path}`, {
-    caption: `⏳ Rendering video...\n\nhttps://x.com/i/status/${tweetId}`,
+    caption: `https://x.com/i/status/${tweetId}`,
     photo_height: result.height,
     photo_width: result.width,
     reply_markup: new InlineKeyboard().text("⏳ Rendering video...", RENDERING_CALLBACK_DATA),
