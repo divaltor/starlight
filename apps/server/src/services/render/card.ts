@@ -253,21 +253,7 @@ export function collectTweetImageUrls(tweet: TweetData): Set<string> {
   return urls;
 }
 
-export function collectRemoteImageSrcs(node: Node, into = new Set<string>()): Set<string> {
-  if (node.type === "image") {
-    if (typeof node.src === "string" && node.src.startsWith("http")) {
-      into.add(node.src);
-    }
-  } else if (node.type === "container") {
-    for (const child of node.children ?? []) {
-      collectRemoteImageSrcs(child, into);
-    }
-  }
-
-  return into;
-}
-
-/** Drops remote-image nodes whose fetch failed (emoji glyphs), so the render never hits the network. */
+/** Drops remote-image nodes whose fetch failed (such as an article cover), so the render does not fetch them again. */
 export function stripUnavailableImages(node: Node, fetchedBytes: Map<string, Uint8Array>): void {
   if (node.type !== "container") {
     return;

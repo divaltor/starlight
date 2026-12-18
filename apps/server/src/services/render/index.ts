@@ -2,16 +2,9 @@ import { logger } from "@/logger";
 import path from "node:path";
 import sharp from "sharp";
 import type { Node } from "takumi-js";
-import { Renderer } from "takumi-js/node";
+import { Renderer, defaultFallbacks } from "takumi-js/node";
 import type { MeasuredNode } from "takumi-js/node";
-import { extractEmojis } from "takumi-js/helpers/emoji";
-import {
-  buildTweetCard,
-  collectRemoteImageSrcs,
-  collectTweetImageUrls,
-  findNodePath,
-  stripUnavailableImages,
-} from "@/services/render/card";
+import { buildTweetCard, collectTweetImageUrls, findNodePath, stripUnavailableImages } from "@/services/render/card";
 import type { EmbeddableVideo } from "@/services/render/card";
 import { LAYOUT } from "@/services/render/layout";
 import { themes } from "@/services/render/themes";
@@ -141,6 +134,24 @@ const FONTS: { name: string; weight?: number; file: string }[] = [
 ];
 
 const FONT_FAMILIES = [...new Set(FONTS.map((font) => font.name))];
+
+// Takumi draws a grapheme with any font that has its glyph, even after U+FE0F, so Inter's black heart replaced ❤️
+// and a Noto Sans CJK glyph replaced ⚽. Fonts keep only the pictographs tweets use as plain symbols; every other
+// emoji has no font and falls back to Twemoji.
+const TEXT_SYMBOLS = new Set("©®™‼⁉ℹⓂ↔↕↖↗↘↙↩↪⤴⤵➡⬅⬆⬇▪▫◻▶◀⏏♠♣♥♦♀♂〰〽");
+
+const EMOJI_CODE_POINTS = Array.from({ length: 0x2_00_00 }, (_, codePoint) => codePoint).filter((codePoint) => {
+  const char = String.fromCodePoint(codePoint);
+
+  return /^\p{Extended_Pictographic}$/u.test(char) && !TEXT_SYMBOLS.has(char);
+});
+
+const TEXT_UNICODE_RANGE = [-1, ...EMOJI_CODE_POINTS].flatMap((codePoint, index, all): [number, number][] => {
+  const end = (all[index + 1] ?? 0x11_00_00) - 1;
+
+  return codePoint + 1 <= end ? [[codePoint + 1, end]] : [];
+});
+
 const IMAGE_FETCH_TIMEOUT_MS = 5000;
 const IMAGE_FETCH_ATTEMPTS = 2;
 
@@ -178,7 +189,12 @@ async function getRenderer(): Promise<Renderer> {
       FONTS.map(async (font) => {
         try {
           const data = await Bun.file(path.join(fontPath, font.file)).arrayBuffer();
-          await renderer.registerFont({ name: font.name, weight: font.weight, data });
+          await renderer.registerFont({
+            name: font.name,
+            weight: font.weight,
+            data,
+            unicodeRange: TEXT_UNICODE_RANGE,
+          });
         } catch (error) {
           logger.warn({ error, name: font.name }, "Failed to register font");
         }
@@ -210,7 +226,6 @@ async function prefetchImage(url: string, attempt = 1): Promise<readonly [string
 
     const data = new Uint8Array(await response.arrayBuffer());
     // A successful response can contain an HTML error page, which makes Takumi abort the card.
-    // Use sharp because extracted Twemoji assets are SVG, which Bun.Image cannot decode.
     await sharp(data).metadata();
 
     return [url, data] as const;
@@ -282,20 +297,24 @@ export async function renderCardSurface(params: {
 
   const slotPaths = [...slotNodes].map(([target, slotNode]) => [target, findNodePath(node, slotNode)] as const);
 
-  node = extractEmojis(node, "twemoji");
-
-  const emojiUrls = [...collectRemoteImageSrcs(node)].filter((url) => !mediaBytes.has(url));
-  const emojiBytes = await prefetchImages(emojiUrls);
-
-  const bytesBySrc = new Map([...mediaBytes, ...emojiBytes]);
-  stripUnavailableImages(node, bytesBySrc);
+  stripUnavailableImages(node, mediaBytes);
   node = scaleNode(node, SCALE_FACTOR);
-
-  const width = LAYOUT.WIDTH * SCALE_FACTOR;
 
   // Without explicit families, measure() falls back to whichever font registered
   // first (parallel, so random); a taller fallback left blank space under the card.
-  const measured = await renderer.measure(node, { fontFamilies: FONT_FAMILIES, width });
+  // Preparing downloads the Twemoji images for emoji no font draws; Takumi caches them across renders and leaves
+  // out the ones that fail. The render prepares again with its height, so measuring and painting share one layout.
+  const layout = {
+    fontFamilies: FONT_FAMILIES,
+    images: {
+      sources: [...mediaBytes].map(([src, data]) => ({ data, src })),
+      timeout: IMAGE_FETCH_TIMEOUT_MS * IMAGE_FETCH_ATTEMPTS,
+    },
+    loadFallbacks: defaultFallbacks({ emoji: "twemoji" }),
+    width: LAYOUT.WIDTH * SCALE_FACTOR,
+  };
+
+  const measured = await renderer.measure(await renderer.prepare(node, layout));
   const rawHeight = Math.ceil(measured.height);
   const height = params.evenHeight === true ? rawHeight + (rawHeight % 2) : rawHeight;
 
@@ -307,20 +326,14 @@ export async function renderCardSurface(params: {
     }),
   );
 
-  const png = await renderer.render(node, {
-    fontFamilies: FONT_FAMILIES,
-    format: "png",
-    height,
-    images: [...bytesBySrc.entries()].map(([src, data]) => ({ data, src })),
-    width,
-  });
+  const png = await renderer.render(await renderer.prepare(node, { ...layout, height }), { format: "png" });
 
   return {
     failedUrls: [...failedUrls],
     height,
     png,
     videoSlots,
-    width,
+    width: layout.width,
   };
 }
 
