@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM oven/bun:1.5.0-alpine AS base
+FROM oven/bun:1.5.0-alpine
 
 WORKDIR /code
 
@@ -17,23 +17,12 @@ COPY packages/api/package.json ./packages/api/package.json
 COPY packages/utils/package.json ./packages/utils/package.json
 COPY packages/crypto/package.json ./packages/crypto/package.json
 
-# Dev dependencies are installed too: bun compile type checks the program, which needs @types/bun
-RUN bun install --ignore-scripts --filter @starlight/bot
+RUN bun install --production --ignore-scripts --filter @starlight/bot
 
 COPY . .
 
-RUN bun run --cwd packages/utils db:generate && bun run --cwd apps/starlight compile
+RUN bun run --cwd packages/utils db:generate
 
-FROM oven/bun:1.5.0-alpine AS runtime
+RUN rm -rf node_modules/typescript node_modules/@babel bun.lock
 
-WORKDIR /code
-
-ENV NODE_ENV=production
-
-# Shared libraries for native modules
-COPY --from=base /usr/lib /usr/lib
-
-# The AOT executable embeds the program, its dependencies and their native addons
-COPY --from=base /code/apps/starlight/dist/bot ./bot
-
-CMD ["./bot"]
+CMD ["bun", "run", "--cwd", "apps/starlight", "start"]
