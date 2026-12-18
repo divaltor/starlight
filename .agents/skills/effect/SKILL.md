@@ -87,9 +87,9 @@ export namespace Name {
 
 ## Enforcement
 
-- `bun run lint` runs oxlint with `@effect/tsgo`'s `strict` preset (`effecttsgo/*` rules), ast-grep, and type checks. `oxlint.config.ts` turns off `unstable-api-usage`, `schema-number`, and `schema-class-missing-brand` with reasons.
-- The `effecttsgo` plugin needs the patched oxlint binary. The root `prepare` script runs `effect-tsgo patch --no-typescript --oxlint` on install; after upgrading `oxlint` or `oxlint-tsgolint`, check the supported versions in `node_modules/@effect/tsgo/README.md` and re-run the patch. An unpatched binary fails with `Unknown plugin: 'effecttsgo'`.
-- Apply Effect fixes with `oxlint --fix-suggestions` scoped to the files you touched, then review: the fixer drops comments and can merge layers where it should provide them.
+- `bun run lint` runs `bun lint`, `bun fmt --check`, the Effect diagnostics (`bun run lint:effect`), ast-grep, and type checks.
+- `bun lint` has no Effect plugin, so `script/effect-diagnostics.ts` runs `@effect/tsgo`'s `strict` preset through `effect-tsgo diagnostics` for every Effect project. It turns off `unstableApiUsage`, `schemaNumber`, and `schemaClassMissingBrand` with reasons.
+- The diagnostics CLI has no fixer; apply Effect fixes with the Effect language service quick fixes in the editor, then review them.
 - ast-grep in `script/ast-grep`: no import aliases, no `JSON.parse(x) as T`, no nested `(yield* X.Service).method()`, `Effect.die` only with `new Error(...)`, and `flatMap(() => suspend(...))` → `andThen`. Edit rules with their tests under `rule-tests/`; verify with `bun run test:ast-grep-rules`.
 
 ## Testing

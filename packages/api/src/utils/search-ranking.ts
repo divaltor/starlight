@@ -206,7 +206,7 @@ export namespace SearchRanking {
   // Reads the scored CTE columns s_image, s_tag_semantic, cosplay_score, s_lexical and tweet_created_at.
   // Semantic scores are z-normalised over the candidate pool so image and tag similarities, which sit on
   // different scales, contribute equally.
-  export function finalScore(input: { cosplayWeight: number; queryTime: string }) {
+  export function finalScore(input: { cosplayWeight: number; queryTime: string }): Prisma.Sql {
     return Prisma.sql`(
 			0.5 * COALESCE((s_image - AVG(s_image) OVER ()) / NULLIF(STDDEV_POP(s_image) OVER (), 0), 0) +
 			0.5 * COALESCE((s_tag_semantic - AVG(s_tag_semantic) OVER ()) / NULLIF(STDDEV_POP(s_tag_semantic) OVER (), 0), 0) +

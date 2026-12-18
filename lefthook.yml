@@ -1,8 +1,8 @@
 pre-commit:
   commands:
-    oxlint:
+    lint:
       glob: "*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"
-      run: bunx oxlint --fix {staged_files}
+      run: bun lint --no-script --fix {staged_files}
       stage_fixed: true
     fmt:
       run: bun fmt --no-error-on-unmatched-pattern {staged_files}

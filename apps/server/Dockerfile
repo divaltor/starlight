@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM oven/bun:1.4.5-alpine AS base
+FROM oven/bun:1.5.0-alpine AS base
 
 WORKDIR /code
 
@@ -31,21 +31,20 @@ COPY packages/api/package.json ./packages/api/package.json
 COPY packages/utils/package.json ./packages/utils/package.json
 COPY packages/crypto/package.json ./packages/crypto/package.json
 
-# Ignore scripts to prevent installation of msgpackr-extract, can't compile it in docker somehow
-RUN bun install --production --ignore-scripts --filter server
+# Ignore scripts to prevent installation of msgpackr-extract, can't compile it in docker somehow.
+# Dev dependencies are installed too: bun compile type checks the program, which needs @types/bun.
+RUN bun install --ignore-scripts --filter server
 
 COPY . .
 
-RUN bun run --cwd packages/utils db:generate
-
-# Build tooling can leak back via peers; the runtime never uses it
-RUN rm -rf node_modules/typescript node_modules/@babel bun.lock
+RUN bun run --cwd packages/utils db:generate && bun run --cwd apps/server compile
 
 FROM mwader/static-ffmpeg:9.0 AS ffmpeg
 
-FROM oven/bun:1.4.5-alpine AS runtime
+FROM oven/bun:1.5.0-alpine AS runtime
 
-WORKDIR /code
+# Fonts load from ./assets relative to the working directory
+WORKDIR /code/apps/server
 
 ENV NODE_ENV=production
 ENV YOUTUBE_DL_SKIP_DOWNLOAD=true
@@ -61,6 +60,10 @@ COPY --from=ffmpeg /etc/fonts /etc/fonts
 COPY --from=ffmpeg /usr/share/fonts /usr/share/fonts
 
 COPY --from=base /usr/local/bin/yt-dlp /usr/local/bin/yt-dlp
-COPY --from=base /code /code
+# The AOT executable embeds the program, its dependencies and their native addons, but on musl not the libvips
+# shared library that sharp's addon links against
+COPY --from=base /code/node_modules/.bun/@img+sharp-libvips-linuxmusl-*/node_modules/@img/*/lib/libvips-cpp.so.* /usr/lib/
+COPY --from=base /code/apps/server/dist/server ./server
+COPY --from=base /code/apps/server/assets ./assets
 
-CMD ["bun", "run", "--cwd", "apps/server", "start"]
+CMD ["./server"]

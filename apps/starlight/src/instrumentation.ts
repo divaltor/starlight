@@ -245,7 +245,7 @@ export function createPiTelemetry(): TelemetryContext {
       },
       addEvent: (name, attributes) => {
         if (isModelRequest && name === "pi.ai.first_chunk") {
-          otelSpan.setAttribute('langfuse.observation.completion_start_time', new Date().toISOString());
+          otelSpan.setAttribute("langfuse.observation.completion_start_time", new Date().toISOString());
         }
 
         otelSpan.addEvent(name, attributes);

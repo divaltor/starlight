@@ -6,6 +6,7 @@
     "dev": "bun run --hot src/index.ts",
     "start": "bun run src/index.ts",
     "build": "bun run -b tsdown",
+    "compile": "bun compile.ts",
     "lint": "bun check",
     "typecheck": "bun check",
     "format": "bun fmt",
@@ -26,7 +27,7 @@
     "@starlight/crypto": "workspace:*",
     "@starlight/utils": "workspace:*",
     "@the-convocation/twitter-scraper": "0.22.3",
-    "bullmq": "6.7.13",
+    "bullmq": "6.7.16",
     "date-fns": "4.4.0",
     "effect": "4.2.1",
     "grammy": "catalog:",
@@ -34,14 +35,14 @@
     "pino-pretty": "13.2.0",
     "sharp": "0.35.6",
     "takumi-js": "2.22.1",
-    "tough-cookie": "6.1.0",
-    "user-agents": "2.1.267",
+    "tough-cookie": "6.1.1",
+    "user-agents": "2.1.278",
     "youtube-dl-exec": "3.1.20"
   },
   "devDependencies": {
     "@mswjs/interceptors": "0.45.15",
     "@types/bun": "1.4.5",
-    "msw": "3.0.9",
+    "msw": "3.0.11",
     "tsdown": "catalog:"
   },
   "peerDependencies": {

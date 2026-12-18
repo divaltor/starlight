@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "bun run --hot src/index.ts",
     "start": "bun run src/index.ts",
+    "compile": "bun compile --no-script src/index.ts --outfile dist/bot",
     "lint": "bun check",
     "typecheck": "bun check",
     "test": "bun test src"
@@ -12,10 +13,10 @@
   "dependencies": {
     "@ai-sdk/mcp": "2.0.81",
     "@ai-sdk/otel": "1.0.132",
-    "@earendil-works/chord": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-durable": "1.8.0",
-    "@earendil-works/pi-telemetry": "1.8.0",
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-telemetry": "1.10.0",
     "@effect/opentelemetry": "4.2.1",
     "@effect/platform-bun": "4.2.1",
     "@firecrawl/pdf-inspector": "1.27.2",
@@ -48,7 +49,7 @@
   "devDependencies": {
     "@mswjs/interceptors": "0.45.15",
     "@types/bun": "1.4.5",
-    "msw": "3.0.9"
+    "msw": "3.0.11"
   },
   "peerDependencies": {
     "typescript": "7.1.0-beta"

@@ -1,5 +1,4 @@
 // Ultracite oxlint rules (applied).
-import { strict } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "oxlint";
 
 import { ALL_REACT_DOCTOR_RULES } from "oxlint-plugin-react-doctor";
@@ -12,8 +11,24 @@ import shadcn from "ultracite/oxlint/shadcn";
 import tanstack from "ultracite/oxlint/tanstack";
 import tanstackJsPlugins from "ultracite/oxlint/tanstack/js-plugins";
 
+// `bun lint` implements neither the jsdoc plugin nor this type-aware rule, and exits 2 on unsupported rules.
+const unsupportedByBunLint = (rule: string) =>
+  rule.startsWith("jsdoc/") || rule === "typescript/no-unsafe-class-instance-assignment";
+
 export default defineConfig({
-  extends: [core, react, tanstack, jsPlugins, tanstackJsPlugins, antiSlop, shadcn, strict],
+  extends: [
+    {
+      ...core,
+      plugins: core.plugins?.filter((plugin) => plugin !== "jsdoc"),
+      rules: Object.fromEntries(Object.entries(core.rules ?? {}).filter(([rule]) => !unsupportedByBunLint(rule))),
+    },
+    react,
+    tanstack,
+    jsPlugins,
+    tanstackJsPlugins,
+    antiSlop,
+    shadcn,
+  ],
   options: { typeAware: true },
   ignorePatterns: [
     ...(core.ignorePatterns ?? []),
@@ -46,16 +61,12 @@ export default defineConfig({
     // rules are whole-tree file scans and no-ops under oxlint. Spread first;
     // repo-specific overrides below keep precedence.
     ...ALL_REACT_DOCTOR_RULES,
-    // Effect diagnostics from @effect/tsgo (`strict`), minus rules that only add noise here:
-    // `effect/http` is marked unstable in v4 yet is the only HTTP client; JSON numbers can't be
-    // NaN, so `Schema.Finite` adds nothing over `Schema.Number`; tagged errors are already
-    // discriminated by `_tag`, so a brand type argument on every class is ceremony.
-    "effecttsgo/unstable-api-usage": "off",
-    "effecttsgo/schema-number": "off",
-    "effecttsgo/schema-class-missing-brand": "off",
     // `unicorn/no-array-for-each` already covers `Array#forEach`; this one also flags `Effect.forEach`,
-    // which `effecttsgo/all-of-map-to-for-each` asks for.
+    // which the Effect `allOfMapToForEach` diagnostic asks for.
     "github/array-foreach": "off",
+    // Targets DOM attributes, but every `setAttribute` here is an OpenTelemetry span attribute
+    // (`langfuse.observation.completion_start_time`), and those use underscores.
+    "github/get-attribute": "off",
     // Disabled because they conflict with repo conventions: function
     // declarations, the utils barrel re-exporting Prisma, and single-line
     // guard clauses. (`sort-keys` is already off in

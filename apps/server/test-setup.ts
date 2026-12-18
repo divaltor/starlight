@@ -9,7 +9,7 @@ process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
 // In-memory object storage for Bun's native S3 client, which bypasses fetch and
 // so cannot be intercepted by MSW. Overridden (not defaulted) so a developer's
 // real S3 credentials from .env can never be used by tests.
-const objects = new Map<string, Uint8Array>();
+const objects = new Map<string, Uint8Array<ArrayBuffer>>();
 
 const objectStorage = Bun.serve({
   hostname: "127.0.0.1",

@@ -12,19 +12,19 @@
       "prisma-json-types-generator": "6.0.1",
       "@prisma/adapter-pg": "7.10.1",
       "@prisma/instrumentation": "^7.10.1",
-      "tsdown": "0.23.8",
-      "@orpc/server": "1.17.3",
-      "@orpc/client": "1.17.3",
+      "tsdown": "0.23.10",
+      "@orpc/server": "1.17.4",
+      "@orpc/client": "1.17.4",
       "zod": "4.6.7",
       "prisma": "7.10.1",
       "grammy": "1.48.0"
     }
   },
   "scripts": {
-    "prepare": "effect-tsgo patch --no-typescript --oxlint",
-    "lint": "oxlint --fix && ast-grep scan -c script/ast-grep/sgconfig.yml apps/server/src apps/starlight/src packages/api/src && turbo lint",
+    "lint": "bun lint --no-script --fix && bun fmt --check && bun run lint:effect && ast-grep scan -c script/ast-grep/sgconfig.yml apps/server/src apps/starlight/src packages/api/src && turbo lint",
     "typecheck": "turbo typecheck",
     "test": "turbo test && bun run typecheck && bun run lint && bun run test:ast-grep-rules",
+    "lint:effect": "bun script/effect-diagnostics.ts",
     "test:ast-grep-rules": "ast-grep test -c script/ast-grep/sgconfig.yml",
     "format": "turbo format",
     "build": "turbo build",
@@ -43,33 +43,34 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@ast-grep/cli": "0.51.3",
-    "@effect/tsgo": "0.76.0",
+    "@ast-grep/cli": "0.51.4",
+    "@effect/tsgo": "0.78.0",
     "@interfere/landmines": "0.1.1",
     "@shadcn/lint": "0.2.5",
     "@types/bun": "1.4.5",
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-sonarjs": "4.2.3",
-    "lefthook": "2.3.2",
-    "oxfmt": "0.82.0",
+    "lefthook": "2.3.3",
+    "oxfmt": "0.83.0",
     "oxlint": "1.96.0",
     "oxlint-plugin-react-doctor": "0.9.23",
     "oxlint-tsgolint": "7.0.2009",
-    "tsdown": "0.23.8",
-    "turbo": "2.11.14",
+    "tsdown": "0.23.10",
+    "turbo": "2.11.17",
     "typescript": "7.1.0-beta",
     "ultracite": "8.3.2"
   },
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "overrides": {
     "@opentelemetry/core": "2.12.1",
+    "bun-types": "1.5.0",
     "fast-uri": "4.2.2",
     "find-my-way": "9.10.0",
     "lodash": "4.18.1",
     "valibot": "1.5.0"
   },
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "patchedDependencies": {
     "@netzlabor/pi-durable-postgres@0.2.0": "patches/@netzlabor%2Fpi-durable-postgres@0.2.0.patch"

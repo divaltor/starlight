@@ -73,7 +73,7 @@ Services follow the namespace-wrapped module anatomy in `.agents/skills/effect/S
 
 - MUST use `bun` for package management.
 - Run `lint` command to check for linting errors, then run `typecheck` for type errors. DON'T use bare `tsc` from the repo root and DON'T run `format` — it's triggered automatically by other pipelines.
-- `bun fmt` formats in scripts and the pre-commit hook; it reads `.oxfmtrc.jsonc`. `oxfmt` stays installed only for editor LSP format-on-save, so don't call it from scripts or hooks.
+- `bun fmt` formats and `bun lint` lints in scripts and the pre-commit hook; they read `.oxfmtrc.jsonc` and `oxlint.config.ts`. `oxfmt`, `oxlint` and `oxlint-tsgolint` stay installed only for editor LSP support and the config's imports, so don't call them from scripts or hooks. The root `lint` script shadows the built-in command, so call it as `bun lint --no-script`.
 - ALWAYS use scripts from package.json to create and apply migrations via Prisma. Never write migration files manually.
 - Never hand-edit `packages/utils/src/generated/prisma`; regenerate with `bun run db:generate`.
 - Follow conventional commits: `type(scope): summary` with types `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
