@@ -49,9 +49,9 @@ def _cache_beit_relative_position_bias(model: Any) -> None:
 
             def _fast_rpb(
                 self: Any,
-                window_size: Any,  # ruff: ignore[unused-function-argument]
-                interpolate_pos_encoding: bool = False,  # ruff: ignore[unused-function-argument]
-                dim_size: Any = None,  # ruff: ignore[unused-function-argument]
+                window_size: Any,  # ruff: ignore[unused-function-parameter]
+                interpolate_pos_encoding: bool = False,  # ruff: ignore[unused-function-parameter]
+                dim_size: Any = None,  # ruff: ignore[unused-function-parameter]
             ) -> torch.Tensor:
                 return self._cached_bias
 

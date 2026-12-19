@@ -64,8 +64,8 @@ def _merge_static_lora(text_model: Any) -> None:
 
                 def _linear_fwd(
                     self: nn.Linear,
-                    input: torch.Tensor,  # ruff: ignore[builtin-argument-shadowing]
-                    task_id: Any = None,  # ruff: ignore[unused-function-argument]
+                    input: torch.Tensor,  # ruff: ignore[builtin-parameter-shadowing]
+                    task_id: Any = None,  # ruff: ignore[unused-function-parameter]
                     residual: bool = False,
                 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
                     out = functional.linear(input, self.weight, self.bias)
@@ -84,8 +84,8 @@ def _merge_static_lora(text_model: Any) -> None:
 
                 def _emb_fwd(
                     self: nn.Embedding,
-                    input: torch.Tensor,  # ruff: ignore[builtin-argument-shadowing]
-                    task_id: Any = None,  # ruff: ignore[unused-function-argument]
+                    input: torch.Tensor,  # ruff: ignore[builtin-parameter-shadowing]
+                    task_id: Any = None,  # ruff: ignore[unused-function-parameter]
                 ) -> torch.Tensor:
                     return functional.embedding(
                         input,
@@ -110,9 +110,9 @@ def _patch_jina_sdpa(clip_model: Any) -> None:
         def _eva_sdpa_forward(
             self: Any,
             x: torch.Tensor,
-            rope: Any = None,  # ruff: ignore[unused-function-argument]
-            attn_mask: Any = None,  # ruff: ignore[unused-function-argument]
-            rel_pos_bias: Any = None,  # ruff: ignore[unused-function-argument]
+            rope: Any = None,  # ruff: ignore[unused-function-parameter]
+            attn_mask: Any = None,  # ruff: ignore[unused-function-parameter]
+            rel_pos_bias: Any = None,  # ruff: ignore[unused-function-parameter]
         ) -> torch.Tensor:
             batch, seq_len, _ = x.shape
             q = (
