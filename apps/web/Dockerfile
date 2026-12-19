@@ -23,28 +23,22 @@ COPY . .
 
 RUN bun run --cwd packages/utils db:generate && bun run --cwd apps/web build
 
-# .output is self-contained: strip files that are never loaded under NODE_ENV=production
-RUN find apps/web/.output/server/node_modules -name "*.development.js" -delete
+# AOT-compile the Nitro server into one executable with the public assets embedded.
+# It has to be built on the platform it runs on, so it is compiled in this musl stage.
+WORKDIR /code/apps/web
+RUN bun compile ./.output/server/index.mjs --asset .output/public --outfile /web-server
 
-# The Nitro output bundles and traces everything the server imports,
-# so workspace installs and build caches are dead weight in the runtime image
-RUN rm -rf node_modules bun.lock apps/*/node_modules packages/*/node_modules
-
-FROM oven/bun:1.5.0-alpine AS runtime
-
-WORKDIR /code
+# The executable carries its own runtime, so the image needs no Bun, only the base OS
+FROM alpine:3.24.4 AS runtime
 
 ENV NODE_ENV=production
 
-# Shared libraries for Prisma client and native modules
+# Shared libraries for the executable (libstdc++, libgcc) and Prisma
 COPY --from=base /usr/lib /usr/lib
 
 # No shell is needed at runtime; remove busybox to cut its CVEs
 RUN sed -i '/^P:busybox$/,/^$/d' /lib/apk/db/installed && rm -f /bin/busybox /usr/sbin/sh
 
-# The default entrypoint is docker-entrypoint.sh; the runtime CMD invokes bun directly
-ENTRYPOINT []
+COPY --from=base /web-server /web-server
 
-COPY --from=base /code /code
-
-CMD ["bun", "run", "--cwd", "apps/web", ".output/server/index.mjs"]
+CMD ["/web-server"]
