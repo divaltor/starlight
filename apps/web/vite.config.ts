@@ -14,6 +14,8 @@ export default defineConfig({
       alias: { "@": fileURLToPath(new URL("src", import.meta.url)) },
       plugins: ["./src/telemetry.plugin.ts"],
       sourceMap: false,
+      // The compiled executable can't resolve Nitro's on-disk public dir, so assets ship inside the bundle.
+      serveStatic: "inline",
     }),
     tailwindcss(),
     tanstackStart(),
