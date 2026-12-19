@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import torch
-import triton  # ty: ignore[unresolved-import]
-import triton.language as tl  # ty: ignore[unresolved-import]
+import triton  # ty: ignore[import-not-found]
+import triton.language as tl  # ty: ignore[import-not-found]
 from torch import nn
 from torch.nn import functional
 from torch.nn.attention import SDPBackend, sdpa_kernel
@@ -31,7 +31,7 @@ _CALIBRATION_PATH = Path(__file__).resolve().parents[2] / 'tunableop' / 'pixai_f
 
 # Triton's AST parser evaluates non-constexpr type annotations in its kernel scope and fails
 # on standard Python typing symbols (`Any`, `None`), so kernel parameters only annotate `tl.constexpr`.
-# ruff: disable[missing-type-function-argument, missing-return-type-private-function]
+# ruff: disable[unannotated-parameter, missing-return-annotation-for-private-function]
 
 
 @triton.jit
@@ -43,7 +43,7 @@ def _ln_quant_kernel(
     s_ptr,
     k_dim,
     eps,
-    BLOCK_K: tl.constexpr,  # ruff: ignore[invalid-argument-name]
+    BLOCK_K: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
 ):
     row = tl.program_id(0)
     offs = tl.arange(0, BLOCK_K)
@@ -74,7 +74,7 @@ def _qkv_rope_unpack_kernel(
     v_ptr,
     seq_len,
     num_heads,
-    D_HALF: tl.constexpr,  # ruff: ignore[invalid-argument-name]
+    D_HALF: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
 ):
     pid = tl.program_id(0)
     head = pid % num_heads
@@ -118,8 +118,8 @@ def _attn_out_transpose_quant_kernel(
     sh,
     sl,
     sd,
-    NUM_HEADS: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    HEAD_DIM: tl.constexpr,  # ruff: ignore[invalid-argument-name]
+    NUM_HEADS: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    HEAD_DIM: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
 ):
     # AOTriton mem_eff SDPA returns non-contiguous (B, L, H, D) strides; index via explicit strides.
     pid = tl.program_id(0)
@@ -155,14 +155,14 @@ def _int8_gemm_epilogue_kernel(
     stride_bk,
     stride_cm,
     stride_cn,
-    BM: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    BN: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    BK: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    GM: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    GELU: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    ADD_RES: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    OUT_INT8_PER_CH: tl.constexpr,  # ruff: ignore[invalid-argument-name]
-    HAS_SA: tl.constexpr,  # ruff: ignore[invalid-argument-name]
+    BM: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    BN: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    BK: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    GM: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    GELU: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    ADD_RES: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    OUT_INT8_PER_CH: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
+    HAS_SA: tl.constexpr,  # ruff: ignore[non-lowercase-parameter-name]
 ):
     pid = tl.program_id(0)
     num_pid_m = tl.cdiv(m_dim, BM)
@@ -216,7 +216,7 @@ def _int8_gemm_epilogue_kernel(
         tl.store(c_ptrs, val.to(tl.bfloat16), mask=mask_c)
 
 
-# ruff: enable[missing-type-function-argument, missing-return-type-private-function]
+# ruff: enable[unannotated-parameter, missing-return-annotation-for-private-function]
 
 
 def _quantize_weight(
@@ -257,7 +257,9 @@ class _FusedW8A8Block(nn.Module):
         w2 = block.mlp.fc2.weight.detach().float()
         w2_col_amax = w2.abs().amax(dim=0).clamp(min=1e-5)
         a_ch = (fc1_act_amax.float() * _SMOOTHQUANT_MARGIN).clamp(min=1e-5)
-        migration = (a_ch.pow(_SMOOTHQUANT_ALPHA) / w2_col_amax.pow(1.0 - _SMOOTHQUANT_ALPHA)).clamp(
+        migration = (
+            a_ch.pow(_SMOOTHQUANT_ALPHA) / w2_col_amax.pow(1.0 - _SMOOTHQUANT_ALPHA)
+        ).clamp(
             min=1e-5,
         )
         act_scale = migration * ((a_ch / migration).max() / 127.0)

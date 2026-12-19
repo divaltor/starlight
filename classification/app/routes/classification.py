@@ -49,9 +49,9 @@ def _cache_beit_relative_position_bias(model: Any) -> None:
 
             def _fast_rpb(
                 self: Any,
-                window_size: Any,  # ruff: ignore[unused-function-argument]
-                interpolate_pos_encoding: bool = False,  # ruff: ignore[unused-function-argument]
-                dim_size: Any = None,  # ruff: ignore[unused-function-argument]
+                window_size: Any,  # ruff: ignore[unused-function-parameter]
+                interpolate_pos_encoding: bool = False,  # ruff: ignore[unused-function-parameter]
+                dim_size: Any = None,  # ruff: ignore[unused-function-parameter]
             ) -> torch.Tensor:
                 return self._cached_bias
 
@@ -98,10 +98,16 @@ _nsfw_raw = AutoModelForImageClassification.from_pretrained(NSFW_MODEL_ID, torch
 _nsfw_cfg = _nsfw_raw.config.pretrained_cfg
 _NSFW_SIZE: int = int(_nsfw_cfg['input_size'][1])
 _NSFW_MEAN = torch.tensor(_nsfw_cfg['mean'], device=model_device, dtype=torch.float32).view(
-    1, 3, 1, 1,
+    1,
+    3,
+    1,
+    1,
 )
 _NSFW_STD = torch.tensor(_nsfw_cfg['std'], device=model_device, dtype=torch.float32).view(
-    1, 3, 1, 1,
+    1,
+    3,
+    1,
+    1,
 )
 _nsfw_labels: dict[int, str] = {int(k): str(v) for k, v in _nsfw_raw.config.id2label.items()}
 _nsfw_raw = _nsfw_raw.eval().to(model_device)

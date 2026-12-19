@@ -16,7 +16,7 @@ from app.logger import configure_logger
 from app.otel import setup_otel, shutdown_otel
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Coroutine
+    from collections.abc import AsyncGenerator, Callable, Coroutine
 
     from starlette.responses import Response
 
@@ -24,7 +24,7 @@ configure_logger()
 
 
 @asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
     application.state.http_session = AsyncSession(disable_http3=True)
 
     try:
