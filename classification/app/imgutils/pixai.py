@@ -99,7 +99,10 @@ class PixAITagger:
     def __call__(self, img: Image) -> dict[str, list[tuple[str, float]]]:
         return self.predict_pixel_values(self._pixel_values(img))
 
-    def predict_pixel_values(self, pixel_values: torch.Tensor) -> dict[str, list[tuple[str, float]]]:
+    def predict_pixel_values(
+        self,
+        pixel_values: torch.Tensor,
+    ) -> dict[str, list[tuple[str, float]]]:
         with torch.inference_mode():
             probs = self.model(pixel_values).float().sigmoid()[0].cpu()
 

@@ -257,7 +257,9 @@ class _FusedW8A8Block(nn.Module):
         w2 = block.mlp.fc2.weight.detach().float()
         w2_col_amax = w2.abs().amax(dim=0).clamp(min=1e-5)
         a_ch = (fc1_act_amax.float() * _SMOOTHQUANT_MARGIN).clamp(min=1e-5)
-        migration = (a_ch.pow(_SMOOTHQUANT_ALPHA) / w2_col_amax.pow(1.0 - _SMOOTHQUANT_ALPHA)).clamp(
+        migration = (
+            a_ch.pow(_SMOOTHQUANT_ALPHA) / w2_col_amax.pow(1.0 - _SMOOTHQUANT_ALPHA)
+        ).clamp(
             min=1e-5,
         )
         act_scale = migration * ((a_ch / migration).max() / 127.0)

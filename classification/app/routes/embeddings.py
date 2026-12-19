@@ -159,9 +159,7 @@ def _patch_jina_sdpa(clip_model: Any) -> None:
             k = k.transpose(1, 2)
             v = v.transpose(1, 2)
             attn_mask = (
-                key_padding_mask.bool()[:, None, None, :]
-                if key_padding_mask is not None
-                else None
+                key_padding_mask.bool()[:, None, None, :] if key_padding_mask is not None else None
             )
             out = functional.scaled_dot_product_attention(
                 q,

@@ -98,10 +98,16 @@ _nsfw_raw = AutoModelForImageClassification.from_pretrained(NSFW_MODEL_ID, torch
 _nsfw_cfg = _nsfw_raw.config.pretrained_cfg
 _NSFW_SIZE: int = int(_nsfw_cfg['input_size'][1])
 _NSFW_MEAN = torch.tensor(_nsfw_cfg['mean'], device=model_device, dtype=torch.float32).view(
-    1, 3, 1, 1,
+    1,
+    3,
+    1,
+    1,
 )
 _NSFW_STD = torch.tensor(_nsfw_cfg['std'], device=model_device, dtype=torch.float32).view(
-    1, 3, 1, 1,
+    1,
+    3,
+    1,
+    1,
 )
 _nsfw_labels: dict[int, str] = {int(k): str(v) for k, v in _nsfw_raw.config.id2label.items()}
 _nsfw_raw = _nsfw_raw.eval().to(model_device)
