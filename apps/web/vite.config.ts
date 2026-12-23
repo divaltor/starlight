@@ -10,7 +10,8 @@ export default defineConfig({
     nitroV2Plugin({
       compatibilityDate: "2025-10-17",
       preset: "bun",
-      minify: true,
+      // Terser hoists declarations into `for (var ...)`, where Bun 1.5.0 rejects `in` inside arrow functions.
+      minify: false,
       alias: { "@": fileURLToPath(new URL("src", import.meta.url)) },
       plugins: ["./src/telemetry.plugin.ts"],
       sourceMap: false,
