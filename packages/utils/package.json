@@ -17,20 +17,26 @@
     "typecheck": "bun check -b",
     "test": "bun test src --pass-with-no-tests",
     "format": "bun fmt",
-    "db:deploy": "prisma --config prisma.config.ts migrate deploy",
-    "db:generate": "prisma --config prisma.config.ts generate",
-    "db:migrate": "prisma --config prisma.config.ts migrate dev"
+    "db:deploy": "prisma db migrate --no-advance-ref",
+    "db:generate": "prisma contract emit",
+    "db:plan": "prisma migration plan",
+    "db:migrate": "prisma db migrate"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "catalog:",
-    "@prisma/client": "catalog:",
+    "@prisma/orm-family-sql": "8.0.1",
+    "@prisma/orm-framework": "8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-target-postgres": "8.0.1",
+    "@prisma/orm-toolchain": "8.0.1",
     "dotenv": "18.0.10",
     "effect": "4.2.1",
-    "prisma": "catalog:",
-    "prisma-json-types-generator": "catalog:",
-    "sqids": "0.3.0"
+    "pg": "8.23.1",
+    "prisma": "8.0.1",
+    "sqids": "0.3.0",
+    "temporal-polyfill": "1.0.9"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
     "tsdown": "catalog:"
   },
   "peerDependencies": {

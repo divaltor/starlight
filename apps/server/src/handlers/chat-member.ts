@@ -1,4 +1,4 @@
-import { prisma } from "@starlight/utils";
+import { db } from "@starlight/utils";
 import { Composer } from "grammy";
 import type { ChatMemberUpdated } from "grammy/types";
 import type { Context } from "@/types";
@@ -8,13 +8,11 @@ const composer = new Composer<Context>();
 async function upsertChatMember(update: ChatMemberUpdated) {
   const memberUser = update.new_chat_member.user;
 
-  await prisma.$transaction(async (tx) => {
-    const user = await tx.user.upsert({
-      where: {
-        telegramId: memberUser.id,
-      },
+  await db.transaction(async (tx) => {
+    const user = await tx.orm.public.User.upsert({
+      conflictOn: ["telegramId"],
       create: {
-        telegramId: memberUser.id,
+        telegramId: BigInt(memberUser.id),
         username: memberUser.username,
         firstName: memberUser.first_name,
         lastName: memberUser.last_name,
@@ -28,12 +26,9 @@ async function upsertChatMember(update: ChatMemberUpdated) {
       },
     });
 
-    await tx.chat.upsert({
-      where: {
-        id: update.chat.id,
-      },
+    await tx.orm.public.Chat.upsert({
       create: {
-        id: update.chat.id,
+        id: BigInt(update.chat.id),
         title: update.chat.title,
         username: update.chat.username,
       },
@@ -43,13 +38,7 @@ async function upsertChatMember(update: ChatMemberUpdated) {
       },
     });
 
-    await tx.chatMember.upsert({
-      where: {
-        chatId_userId: {
-          chatId: BigInt(update.chat.id),
-          userId: user.id,
-        },
-      },
+    await tx.orm.public.ChatMember.upsert({
       create: {
         chatId: BigInt(update.chat.id),
         userId: user.id,

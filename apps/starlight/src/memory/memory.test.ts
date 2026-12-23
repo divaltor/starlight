@@ -1,6 +1,5 @@
-import { PrismaPg } from "@prisma/adapter-pg";
 import { expect, test } from "bun:test";
-import { PrismaClient } from "@starlight/utils/generated/prisma/client";
+import { createDatabaseClient } from "@starlight/utils/prisma/client";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { Hindsight } from "@/memory/hindsight";
 import { HindsightRetention } from "@/memory/hindsight-retention";
@@ -28,7 +27,7 @@ test("classifies Hindsight throttling as retryable", () => {
 });
 
 test.skipIf(!databaseUrl)("recalls only the current conversation bank", async () => {
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+  const client = createDatabaseClient(databaseUrl);
   const assistantId = 8_100_000_101n;
   const chatId = -8_100_000_101n;
   const threadKey = 17;
@@ -56,15 +55,13 @@ test.skipIf(!databaseUrl)("recalls only the current conversation bank", async ()
   );
 
   try {
-    await client.chat.create({ data: { id: chatId } });
-    await client.memoryNamespace.create({
-      data: {
-        chatId,
-        kind: "topic",
-        ownerKey,
-        retentionWatermark: 1n,
-        threadKey,
-      },
+    await client.orm.public.Chat.create({ id: chatId });
+    await client.orm.public.MemoryNamespace.create({
+      chatId,
+      kind: "topic",
+      ownerKey,
+      retentionWatermark: 1n,
+      threadKey,
     });
 
     const recalled = await runtime.runPromise(
@@ -82,14 +79,14 @@ test.skipIf(!databaseUrl)("recalls only the current conversation bank", async ()
     expect(recalled.contextMemory).toContain("Alice chose Postgres");
   } finally {
     await runtime.dispose();
-    await client.memoryNamespace.deleteMany({ where: { ownerKey } });
-    await client.chat.deleteMany({ where: { id: chatId } });
-    await client.$disconnect();
+    await client.orm.public.MemoryNamespace.where({ ownerKey }).deleteAndCount();
+    await client.orm.public.Chat.where({ id: chatId }).deleteAndCount();
+    await client.close();
   }
 });
 
 test.skipIf(!databaseUrl)("propagates permanent Hindsight recall failures", async () => {
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+  const client = createDatabaseClient(databaseUrl);
   const assistantId = 8_100_000_102n;
   const chatId = -8_100_000_102n;
   const threadKey = 18;
@@ -117,15 +114,13 @@ test.skipIf(!databaseUrl)("propagates permanent Hindsight recall failures", asyn
   );
 
   try {
-    await client.chat.create({ data: { id: chatId } });
-    await client.memoryNamespace.create({
-      data: {
-        chatId,
-        kind: "topic",
-        ownerKey,
-        retentionWatermark: 1n,
-        threadKey,
-      },
+    await client.orm.public.Chat.create({ id: chatId });
+    await client.orm.public.MemoryNamespace.create({
+      chatId,
+      kind: "topic",
+      ownerKey,
+      retentionWatermark: 1n,
+      threadKey,
     });
 
     // oxlint-disable-next-line typescript/await-thenable, typescript/no-confusing-void-expression -- Bun rejects assertions are async at runtime but declared void
@@ -143,8 +138,8 @@ test.skipIf(!databaseUrl)("propagates permanent Hindsight recall failures", asyn
     ).rejects.toMatchObject({ retryable: false });
   } finally {
     await runtime.dispose();
-    await client.memoryNamespace.deleteMany({ where: { ownerKey } });
-    await client.chat.deleteMany({ where: { id: chatId } });
-    await client.$disconnect();
+    await client.orm.public.MemoryNamespace.where({ ownerKey }).deleteAndCount();
+    await client.orm.public.Chat.where({ id: chatId }).deleteAndCount();
+    await client.close();
   }
 });

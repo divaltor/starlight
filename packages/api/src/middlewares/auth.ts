@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/client";
-import { prisma } from "@starlight/utils";
+import { db } from "@starlight/utils";
 import { parse, validate } from "@telegram-apps/init-data-node";
 import { o, publicProcedure } from "../index";
 
@@ -48,10 +48,9 @@ export const authMiddleware = o.middleware(async ({ next, context }) => {
     });
   }
 
-  const databaseUser = await prisma.user.findUnique({
-    where: { telegramId: parsedData.user.id },
-    select: { id: true },
-  });
+  const databaseUser = await db.orm.public.User.where({ telegramId: BigInt(parsedData.user.id) })
+    .select("id")
+    .first();
 
   if (!databaseUser) {
     throw new ORPCError("NOT_FOUND", {

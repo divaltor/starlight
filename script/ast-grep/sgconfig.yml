@@ -5,4 +5,4 @@ testConfigs:
   - testDir: rule-tests
   - testDir: effect-simplifications/rule-tests
 ignorePaths:
-  - packages/utils/src/generated/**
+  - packages/utils/src/prisma/contract.*

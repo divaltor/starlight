@@ -1,33 +1,26 @@
-import { afterEach, expect, mock, test } from "bun:test";
-import { prisma } from "@starlight/utils";
+import { afterEach, expect, test } from "bun:test";
+import { db } from "@starlight/utils";
 import { Bot, BotError } from "grammy";
 import { logger } from "@/logger";
 import { attachChatMember } from "@/middlewares/session";
 import type { Context } from "@/types";
 
-const original = { findUnique: prisma.chatMember.findUnique };
-
 afterEach(() => {
-  mock.restore();
-  Reflect.set(prisma.chatMember, "findUnique", original.findUnique);
+  Reflect.deleteProperty(db.orm.public.ChatMember, "where");
 });
 
 test("test_propagates_downstream_error_once_when_chat_member_is_cached", async () => {
-  Reflect.set(
-    prisma.chatMember,
-    "findUnique",
-    mock(
-      async () =>
-        await Promise.resolve({
-          chatId: -100n,
-          userId: "user",
-          status: "member",
-          supervisor: false,
-          createdAt: new Date(0),
-          updatedAt: new Date(120_000),
-        }),
-    ),
-  );
+  Reflect.set(db.orm.public.ChatMember, "where", () => ({
+    first: async () =>
+      await Promise.resolve({
+        chatId: -100n,
+        userId: "user",
+        status: "member",
+        supervisor: false,
+        createdAt: new Date(0),
+        updatedAt: new Date(120_000),
+      }),
+  }));
 
   const testBot = new Bot<Context>("123:test", {
     botInfo: {

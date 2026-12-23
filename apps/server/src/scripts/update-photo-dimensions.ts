@@ -1,4 +1,4 @@
-import { prisma } from "@starlight/utils";
+import { db, or } from "@starlight/utils";
 import { logger } from "@/logger";
 import { s3 } from "@/storage";
 
@@ -41,12 +41,9 @@ async function updatePhotoDimension(photo: {
 
     if (!DRY_RUN) {
       // Update photo with dimensions
-      await prisma.photo.update({
-        where: { photoId: { id: photo.id, userId: photo.userId } },
-        data: {
-          height: metadata.height,
-          width: metadata.width,
-        },
+      await db.orm.public.Photo.where({ id: photo.id, userId: photo.userId }).updateFirst({
+        height: metadata.height,
+        width: metadata.width,
       });
     }
 
@@ -79,21 +76,12 @@ async function main() {
   );
 
   // Find photos with null height or width that have s3Path
-  const photos = await prisma.photo.findMany({
-    where: {
-      deletedAt: null,
-      s3Path: { not: null },
-      OR: [{ height: null }, { width: null }],
-    },
-    select: {
-      id: true,
-      userId: true,
-      s3Path: true,
-      height: true,
-      width: true,
-    },
-    orderBy: { createdAt: "asc" },
-  });
+  const photos = await db.orm.public.Photo.where({ deletedAt: null })
+    .where((photo) => photo.s3Path.isNotNull())
+    .where((photo) => or(photo.height.isNull(), photo.width.isNull()))
+    .select("id", "userId", "s3Path")
+    .orderBy((photo) => photo.createdAt.asc())
+    .all();
 
   logger.info({ count: photos.length }, "Found photos missing dimensions");
 
@@ -147,7 +135,7 @@ try {
   logger.error({ error }, "Photo dimensions update script failed");
   process.exitCode = 1;
 } finally {
-  await prisma.$disconnect().catch((cause: unknown) => {
+  await db.close().catch((cause: unknown) => {
     logger.error({ error: cause }, "Failed to disconnect from database");
   });
 }

@@ -1,4 +1,3 @@
-import type { Prisma } from "@starlight/utils/generated/prisma/client";
 import { Effect, Schema } from "effect";
 import { TelegramDelivery } from "@/conversation/delivery";
 import { Media } from "@/media/media";
@@ -40,4 +39,4 @@ export const InputPayloadSchema = Schema.Struct({
   senderUsername: Schema.NullOr(Schema.String),
 });
 
-export type InputPayload = typeof InputPayloadSchema.Type & Prisma.InputJsonObject;
+export type InputPayload = typeof InputPayloadSchema.Type & Readonly<Record<string, Schema.Json>>;

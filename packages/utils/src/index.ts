@@ -1,9 +1,9 @@
 /** biome-ignore-all lint/performance/noBarrelFile: Barrel file is necessary for the package to work */
-export { prisma, toUniqueId } from "./db";
+export { db, joinSql, photoExternalId, photoUrl, toUniqueId } from "./db";
 
-export * from "./generated/prisma/client";
+export { all, and, not, or, param } from "./prisma/client";
 
-export { DbNull, JsonNull } from "./generated/prisma/internal/prismaNamespace";
+export type { Chat, ChatMember, Photo, SqlFragment, Tweet, User, Video } from "./prisma/client";
 
 export * from "./twitter";
 

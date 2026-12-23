@@ -1,4 +1,4 @@
-import { prisma } from "@starlight/utils";
+import { all, db } from "@starlight/utils";
 import { logger } from "@/logger";
 
 // Manual script: replace the search tag aliases with the Danbooru aliases from Mexes/danbooru-tag-taxonomy.
@@ -69,7 +69,10 @@ async function main() {
     return alias.length >= minLength ? [{ alias, tag: [...tags][0]! }] : [];
   });
 
-  await prisma.$transaction([prisma.tagAlias.deleteMany(), prisma.tagAlias.createMany({ data: aliases })]);
+  await db.transaction(async (tx) => {
+    await tx.orm.public.TagAlias.where(all()).deleteAndCount();
+    await tx.orm.public.TagAlias.createAndCount(aliases);
+  });
 
   logger.info({ revision: MEXES_REVISION, tags: rows.length, aliases: aliases.length }, "Tag aliases replaced");
 }
@@ -77,5 +80,5 @@ async function main() {
 try {
   await main();
 } finally {
-  await prisma.$disconnect();
+  await db.close();
 }

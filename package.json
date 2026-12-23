@@ -8,15 +8,10 @@
       "packages/*"
     ],
     "catalog": {
-      "@prisma/client": "7.10.1",
-      "prisma-json-types-generator": "6.0.1",
-      "@prisma/adapter-pg": "7.10.1",
-      "@prisma/instrumentation": "^7.10.1",
       "tsdown": "0.23.10",
       "@orpc/server": "1.17.4",
       "@orpc/client": "1.17.4",
       "zod": "4.6.7",
-      "prisma": "7.10.1",
       "grammy": "1.48.0"
     }
   },
@@ -37,6 +32,7 @@
     "start:web": "turbo -F web start",
     "db:deploy": "turbo -F @starlight/utils db:deploy",
     "db:generate": "turbo -F @starlight/utils db:generate",
+    "db:plan": "bun run --cwd packages/utils db:plan",
     "db:migrate": "turbo -F @starlight/utils db:migrate",
     "queue:classify": "turbo -F server queue:classify",
     "queue:embeddings": "turbo -F server queue:embeddings"

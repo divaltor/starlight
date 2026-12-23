@@ -8,7 +8,7 @@ ENV NODE_ENV=production
 ENV YOUTUBE_DL_SKIP_DOWNLOAD=true
 ENV YOUTUBE_DL_SKIP_PYTHON_CHECK=true
 
-# For Prisma and the standalone yt-dlp download
+# For native modules and the standalone yt-dlp download
 RUN apk add --no-cache openssl zlib curl
 
 # yt-dlp ships self-contained binaries, so no Python runtime is needed
@@ -51,7 +51,7 @@ ENV YOUTUBE_DL_SKIP_DOWNLOAD=true
 ENV YOUTUBE_DL_SKIP_PYTHON_CHECK=true
 ENV HOME=/root
 
-# Shared libraries for Prisma engines and native modules
+# Shared libraries for native modules
 COPY --from=base /usr/lib /usr/lib
 
 # Static ffmpeg/ffprobe; the image also carries the fontconfig config and fonts its filters use

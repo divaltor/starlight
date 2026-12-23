@@ -42,6 +42,7 @@ RUN bun install --production --ignore-scripts --filter @starlight/utils
 
 COPY packages/utils/prisma.config.ts ./packages/utils/prisma.config.ts
 COPY packages/utils/prisma ./packages/utils/prisma
+COPY packages/utils/src/prisma ./packages/utils/src/prisma
 
 FROM oven/bun:1.5.0-alpine AS runtime
 
@@ -49,7 +50,7 @@ WORKDIR /code
 
 ENV NODE_ENV=production
 
-# Shared libraries for native modules and the Prisma schema engine
+# Shared libraries for native modules
 COPY --from=base /usr/lib /usr/lib
 
 COPY --from=migrate /code /code

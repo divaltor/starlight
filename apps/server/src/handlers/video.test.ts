@@ -2,7 +2,8 @@ import { mkdtemp, rm, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { prisma } from "@starlight/utils";
+import { db } from "@starlight/utils";
+import type { Video } from "@starlight/utils";
 import { Bot, HttpError } from "grammy";
 import { http, HttpResponse, passthrough } from "msw";
 import sharp from "sharp";
@@ -15,19 +16,13 @@ import type { Context } from "@/types";
 
 const downloads = await import("@/services/video");
 const tweetImages = await import("@/services/tweet/tweet-image.service");
-const findVideo = prisma.video.findFirst;
-const createVideo = prisma.video.create;
-const findUniqueVideo = prisma.video.findUnique;
-const updateVideo = prisma.video.update;
 
 TestNetwork.install();
 
 afterEach(() => {
   mock.restore();
-  Reflect.set(prisma.video, "findFirst", findVideo);
-  Reflect.set(prisma.video, "create", createVideo);
-  Reflect.set(prisma.video, "findUnique", findUniqueVideo);
-  Reflect.set(prisma.video, "update", updateVideo);
+  Reflect.deleteProperty(db.orm.public.Video, "where");
+  Reflect.deleteProperty(db.orm.public.Video, "create");
 });
 
 test.each<{
@@ -125,18 +120,7 @@ test.each<{
       return new HttpResponse("mp4");
     }),
   );
-  Reflect.set(
-    prisma.video,
-    "findFirst",
-    mock(async () => await Promise.resolve(null)),
-  );
-  Reflect.set(
-    prisma.video,
-    "create",
-    mock(async () => {
-      await Promise.resolve();
-    }),
-  );
+  stubStoredVideo(null);
   const download = spyOn(downloads, "downloadVideo");
 
   if (params.downloadFails) {
@@ -255,18 +239,7 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
         }),
       ),
     );
-    Reflect.set(
-      prisma.video,
-      "findFirst",
-      mock(async () => await Promise.resolve(null)),
-    );
-    Reflect.set(
-      prisma.video,
-      "create",
-      mock(async () => {
-        await Promise.resolve();
-      }),
-    );
+    stubStoredVideo(null);
     // oxlint-disable-next-line landmines-testing/no-test-doubles -- yt-dlp is a subprocess doing its own network I/O to x.com; MSW cannot intercept it
     spyOn(downloads, "downloadVideo").mockResolvedValue([
       { filePath: oversizedPath, metadata: { height: 1724, width: 2520 } },
@@ -302,11 +275,7 @@ test("test_selects_smaller_fxtwitter_variant_when_ytdlp_video_exceeds_telegram_l
 
 // Product rule: transport-level Telegram failures (HttpError) must notify the user instead of being swallowed silently.
 test("test_notifies_user_when_send_video_fails_with_http_error", async () => {
-  Reflect.set(
-    prisma.video,
-    "findFirst",
-    mock(async () => await Promise.resolve(null)),
-  );
+  stubStoredVideo(null);
   // oxlint-disable-next-line landmines-testing/no-test-doubles -- yt-dlp is a subprocess doing its own network I/O; MSW cannot intercept it
   spyOn(downloads, "downloadVideo").mockResolvedValue([
     { filePath: "downloaded.mp4", metadata: { height: 720, width: 1280 } },
@@ -376,24 +345,12 @@ test.each([
 ])("test_preserves_video_and_offers_retry_when_$failure", async (params) => {
   TestNetwork.network.use(...params.handlers);
 
-  Reflect.set(
-    prisma.video,
-    "findUnique",
-    mock(
-      async () =>
-        await Promise.resolve({
-          id: "stored-video",
-          tweetId: "42",
-          tweetText: "Cached description",
-          telegramFileId: "video",
-        }),
-    ),
-  );
-  Reflect.set(
-    prisma.video,
-    "update",
-    mock(async () => await Promise.resolve({})),
-  );
+  stubStoredVideo({
+    id: "stored-video",
+    tweetId: "42",
+    tweetText: "Cached description",
+    telegramFileId: "video",
+  });
   const sent: { method: string; payload: unknown }[] = [];
   const testBot = createTestBot(sent);
 
@@ -444,21 +401,14 @@ test("test_falls_back_to_tweet_image_when_video_card_render_fails", async () => 
       HttpResponse.json({ code: 200, message: "OK", tweet: tweet42 }),
     ),
   );
-  Reflect.set(
-    prisma.video,
-    "findUnique",
-    mock(
-      async () =>
-        await Promise.resolve({
-          height: 1024,
-          id: "stored-video",
-          telegramFileId: "video",
-          tweetId: "42",
-          tweetText: "Video text",
-          width: 576,
-        }),
-    ),
-  );
+  stubStoredVideo({
+    height: 1024,
+    id: "stored-video",
+    telegramFileId: "video",
+    tweetId: "42",
+    tweetText: "Video text",
+    width: 576,
+  });
 
   const sent: { method: string; payload: unknown }[] = [];
   const testBot = createTestBot(sent);
@@ -565,16 +515,7 @@ test.each([
     height: 1024,
   };
 
-  Reflect.set(
-    prisma.video,
-    "findUnique",
-    mock(async () => await Promise.resolve({ ...video })),
-  );
-  Reflect.set(
-    prisma.video,
-    "update",
-    mock(async (args: { data: { tweetText: string } }) => await Promise.resolve(Object.assign(video, args.data))),
-  );
+  stubStoredVideo(video);
   const sent: { method: string; payload: unknown }[] = [];
   const testBot = createTestBot(sent);
 
@@ -670,6 +611,19 @@ test.each([
     [{ text: "Remove description", callback_data: "video:remove_desc:stored-video:1" }],
   ]);
 });
+
+function stubStoredVideo(video: Partial<Video> | null) {
+  const query = {
+    first: async () => await Promise.resolve(video && { ...video }),
+    orderBy: () => query,
+    updateFirst: async (data: Partial<Video>) => await Promise.resolve(video && Object.assign(video, data)),
+  };
+
+  Reflect.set(db.orm.public.Video, "where", () => query);
+  Reflect.set(db.orm.public.Video, "create", async () => {
+    await Promise.resolve();
+  });
+}
 
 function createTestBot(sent: { method: string; payload: unknown }[]) {
   const testBot = new Bot<Context>("123:test", {

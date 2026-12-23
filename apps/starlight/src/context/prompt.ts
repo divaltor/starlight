@@ -1,4 +1,4 @@
-import type { MemoryNamespaceKind } from "@starlight/utils/generated/prisma/client";
+import type { MemoryNamespaceKind } from "@starlight/utils/prisma/client";
 import { CanonicalJson } from "@/context/canonical-json";
 import type { Media } from "@/media/media";
 

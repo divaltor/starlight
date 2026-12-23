@@ -1,3 +1,4 @@
+import { photoUrl } from "@starlight/utils";
 import type { Photo, Tweet } from "@starlight/utils";
 import { format } from "date-fns";
 import type { SearchResult, TweetData } from "../types/tweets";
@@ -37,29 +38,25 @@ function transformTweetsBase<T extends Pick<Tweet, "id" | "createdAt" | "usernam
 }
 
 export const transformTweets = (
-  tweets: (Tweet & {
-    photos: (Photo & {
-      s3Url: string | undefined;
-      height?: number | null;
-      width?: number | null;
-    })[];
+  tweets: (Pick<Tweet, "id" | "createdAt" | "username"> & {
+    photos: Pick<Photo, "id" | "originalUrl" | "s3Path" | "height" | "width">[];
   })[],
-) => transformTweetsBase(tweets, (t) => t.photos);
+) => transformTweetsBase(tweets, (tweet) => tweet.photos.map((photo) => ({ ...photo, s3Url: photoUrl(photo) })));
 
 export const transformSearchResults = (results: SearchResult[], baseCdnUrl: string): TweetData[] => {
   const grouped: Record<
     string,
     {
       id: string;
-      username: string;
+      username: string | null;
       createdAt: Date;
       photos: {
         id: string;
         originalUrl: string;
         s3Url?: string;
         is_nsfw?: boolean;
-        height?: number;
-        width?: number;
+        height: number | null;
+        width: number | null;
       }[];
     }
   > = {};
@@ -80,7 +77,7 @@ export const transformSearchResults = (results: SearchResult[], baseCdnUrl: stri
     tweet.photos.push({
       id: result.photo_id,
       originalUrl: result.original_url,
-      s3Url: result.s3_path ? `${baseCdnUrl}/${result.s3_path}` : undefined,
+      s3Url: result.s3_path !== null && result.s3_path !== "" ? `${baseCdnUrl}/${result.s3_path}` : undefined,
       is_nsfw: result.is_nsfw,
       height: result.height,
       width: result.width,

@@ -11,4 +11,6 @@ pre-commit:
       glob: "*.{ts,tsx}"
       exclude:
         - apps/web/src/routeTree.gen.ts
+        - packages/utils/src/prisma/contract.d.ts
+        - packages/utils/prisma/migrations/**
       run: bunx ast-grep scan -c script/ast-grep/sgconfig.yml {staged_files}

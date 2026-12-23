@@ -1,17 +1,12 @@
 datasource db {
   provider   = "postgresql"
-  extensions = [pgvector(map: "vector"), pg_trgm]
+  extensions = [vector, pg_trgm]
 }
 
+// Prisma 8 ignores the generator but reads the extensions list only with this preview feature
 generator client {
   provider        = "prisma-client"
-  output          = "../src/generated/prisma"
   previewFeatures = ["postgresqlExtensions"]
-  runtime         = "bun"
-}
-
-generator json {
-  provider = "prisma-json-types-generator"
 }
 
 enum MemoryNamespaceKind {
@@ -115,7 +110,6 @@ model Tweet {
   id     String
   userId String @map("user_id") @db.Uuid
 
-  /// [TweetType]
   tweetData Json @map("tweet_data")
 
   // Virtual columns, manually generated in SQL migration
@@ -144,7 +138,6 @@ model Photo {
   originalUrl    String  @map("original_url")
   perceptualHash String? @map("perceptual_hash")
 
-  /// [ClassificationType]
   classification Json? @map("classification")
 
   imageVec Unsupported("vector(1024)")? @map("image_vec")
@@ -229,9 +222,7 @@ model Message {
   caption String? @db.Text
 
   // Entities for LLM context
-  /// [MessageEntitiesType]
   entities        Json? @map("entities")
-  /// [MessageEntitiesType]
   captionEntities Json? @map("caption_entities")
 
   // Media type: photo, video, document, audio, voice, video_note, sticker, animation, poll, etc.
@@ -242,11 +233,9 @@ model Message {
   messageThreadId  Int? @map("message_thread_id")
 
   // Forward origin as JSON
-  /// [ForwardOriginType]
   forwardOrigin Json? @map("forward_origin")
 
   // Full raw message for complete data preservation (LLM processing)
-  /// [TelegramMessageType]
   rawData Json @map("raw_data")
 
   // Telegram timestamps

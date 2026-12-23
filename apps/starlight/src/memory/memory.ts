@@ -75,10 +75,9 @@ export namespace Memory {
           const namespace = yield* database
             .query(
               async (client) =>
-                await client.memoryNamespace.findUnique({
-                  where: { ownerKey: ownerKey(input.key) },
-                  select: { ownerKey: true, retentionWatermark: true },
-                }),
+                await client.orm.public.MemoryNamespace.where({ ownerKey: ownerKey(input.key) })
+                  .select("ownerKey", "retentionWatermark")
+                  .first(),
             )
             .pipe(Effect.mapError(failed("Failed to find conversation memory")));
 
@@ -123,8 +122,8 @@ export namespace Memory {
         const record = Effect.fn("Memory.record")(function* record(key: ConversationKey.Db, items: readonly Item[]) {
           yield* database
             .transaction(async (transaction) => {
-              const namespace = await transaction.memoryNamespace.upsert({
-                where: { ownerKey: ownerKey(key) },
+              const namespace = await transaction.orm.public.MemoryNamespace.upsert({
+                conflictOn: ["ownerKey"],
                 create: {
                   chatId: key.chatId,
                   kind: key.threadKey === 0 ? "chat" : "topic",
@@ -138,8 +137,8 @@ export namespace Memory {
               const scopedVisibility = key.threadKey === 0 ? "sameChat" : "sameTopic";
               const visibility = key.chatId > 0n ? "privateUser" : scopedVisibility;
 
-              await transaction.memoryObservation.createMany({
-                data: items.flatMap((item) => {
+              await transaction.orm.public.MemoryObservation.createAndCount(
+                items.flatMap((item) => {
                   const { payload } = item;
 
                   if ((payload.senderIsBot ?? false) || payload.forwardedFromSelf) return [];
@@ -171,8 +170,8 @@ export namespace Memory {
                     },
                   ];
                 }),
-                skipDuplicates: true,
-              });
+                { onConflict: "skip" },
+              );
             })
             .pipe(Effect.mapError(failed("Failed to record conversation memory")));
         });

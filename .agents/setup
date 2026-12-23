@@ -25,7 +25,7 @@ fi
 echo "Installing JavaScript dependencies"
 time bun install --frozen-lockfile
 
-echo "Generating the Prisma client"
+echo "Generating the Prisma contract"
 time bun run db:generate
 
 echo "Ensuring lint swap space"

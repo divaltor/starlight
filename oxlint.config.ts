@@ -44,8 +44,9 @@ export default defineConfig({
     ".roo/**",
     ".windsurf/**",
     "apps/web/src/routeTree.gen.ts",
-    // Prisma generated client must not be linted.
-    "packages/utils/src/generated/**",
+    // Prisma writes the contract and hashes the migrations; fixes would break both.
+    "packages/utils/src/prisma/contract.*",
+    "packages/utils/prisma/migrations/**",
   ],
   // Re-declared on the root so dependency analyzers (Knip) see the JS
   // plugins; oxlint loads them from the extended presets either way.

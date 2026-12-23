@@ -3,7 +3,8 @@ import { CookieEncryption } from "@starlight/crypto";
 import { resolveQueryEmbedding } from "@starlight/api/services/embedding-cache";
 import { EmbeddingsService } from "@starlight/api/services/embeddings";
 import { SearchRanking } from "@starlight/api/utils/search-ranking";
-import { isTwitterUrl, Prisma, prisma } from "@starlight/utils";
+import { and, db, isTwitterUrl, joinSql, or } from "@starlight/utils";
+import type { SqlFragment } from "@starlight/utils";
 import { Composer, InlineKeyboard, InlineQueryResultBuilder } from "grammy";
 import env from "@/env";
 import { webAppKeyboard } from "@/bot";
@@ -28,13 +29,25 @@ const SET_COOKIES_LABEL = "Set cookies";
 
 interface InlineImageSearchResult {
   photo_id: string;
-  s3_path: string;
+  s3_path: string | null;
   tweet_id: string;
   username: string | null;
   height: number | null;
   width: number | null;
   final_score: number;
 }
+
+const FLOAT8_CODEC = "pg/float8@1";
+
+const inlineImageSearchRow = {
+  photo_id: db.sql.public.photos.columns.id,
+  s3_path: db.sql.public.photos.columns.s3_path,
+  tweet_id: db.sql.public.tweets.columns.id,
+  username: db.sql.public.tweets.columns.username,
+  height: db.sql.public.photos.columns.height,
+  width: db.sql.public.photos.columns.width,
+  final_score: FLOAT8_CODEC,
+} as const;
 
 interface InlineQueryLogFields {
   candidateLimit?: number;
@@ -84,40 +97,29 @@ async function fetchLegacyTweetsPage(
   logger: Logger,
   userId: string,
   tweetSkip: number,
-  whereClause: Prisma.TweetWhereInput,
+  { authors, textQuery }: ReturnType<typeof parseInlineImageQuery>,
 ) {
+  const tweets = db.orm.public.Tweet.where({ userId })
+    .where((tweet) => tweet.photos.some((photo) => and(photo.deletedAt.isNull(), photo.s3Path.isNotNull())))
+    .with(
+      (query) =>
+        authors.length > 0 &&
+        query.where((tweet) => or(...authors.map((author) => tweet.username.ilike(`%${author}%`)))),
+    )
+    .with((query) => textQuery !== "" && query.where((tweet) => tweet.tweetText.ilike(`%${textQuery}%`)))
+    .include("photos", (photos) =>
+      photos
+        .where((photo) => and(photo.deletedAt.isNull(), photo.s3Path.isNotNull()))
+        .orderBy((photo) => photo.createdAt.desc()),
+    )
+    .orderBy((tweet) => tweet.createdAt.desc())
+    .offset(tweetSkip)
+    .limit(INLINE_QUERY_PAGE_SIZE);
+
   return await runInlineImageQuery(
     logger,
     { searchMode: "legacy", userId, tweetSkip, pageSize: INLINE_QUERY_PAGE_SIZE },
-    async () =>
-      await prisma.tweet.findMany({
-        where: {
-          userId,
-          photos: {
-            some: {
-              deletedAt: null,
-              s3Path: { not: null },
-            },
-          },
-          ...whereClause,
-        },
-        include: {
-          photos: {
-            where: {
-              deletedAt: null,
-              s3Path: { not: null },
-            },
-            orderBy: {
-              createdAt: "desc",
-            },
-          },
-        },
-        orderBy: {
-          createdAt: "desc",
-        },
-        take: INLINE_QUERY_PAGE_SIZE,
-        skip: tweetSkip,
-      }),
+    async () => await tweets.all(),
   );
 }
 
@@ -132,28 +134,10 @@ async function searchInlineImagesWithLegacyQuery(
   const seenPhotoKeys = new Set<string>();
   let tweetSkip = 0;
 
-  const { authors, textQuery } = parseInlineImageQuery(query);
-  const whereClause: Prisma.TweetWhereInput = {};
-
-  if (authors.length > 0 && textQuery) {
-    whereClause.AND = [
-      {
-        OR: authors.map((author) => ({
-          username: { contains: author, mode: "insensitive" },
-        })),
-      },
-      { tweetText: { contains: textQuery, mode: "insensitive" } },
-    ];
-  } else if (authors.length > 0) {
-    whereClause.OR = authors.map((author) => ({
-      username: { contains: author, mode: "insensitive" },
-    }));
-  } else if (textQuery) {
-    whereClause.tweetText = { contains: textQuery, mode: "insensitive" };
-  }
+  const parsedQuery = parseInlineImageQuery(query);
 
   while (allPhotos.length < photoOffset + pageQueryLimit) {
-    const tweets = await fetchLegacyTweetsPage(logger, userId, tweetSkip, whereClause);
+    const tweets = await fetchLegacyTweetsPage(logger, userId, tweetSkip, parsedQuery);
 
     if (tweets.length === 0) {
       break;
@@ -171,7 +155,7 @@ async function searchInlineImagesWithLegacyQuery(
         seenPhotoKeys.add(dedupeKey);
         allPhotos.push({
           photo_id: photo.id,
-          s3_path: photo.s3Path!,
+          s3_path: photo.s3Path,
           tweet_id: tweet.id,
           username: tweet.username,
           height: photo.height,
@@ -210,39 +194,40 @@ async function getInlineQueryEmbedding(query: string) {
   );
 }
 
-function buildAuthorFilters(authors: string[]): { filter: Prisma.Sql; score: Prisma.Sql } {
+function buildAuthorFilters(authors: string[]): { filter: SqlFragment; score: SqlFragment } {
   if (authors.length === 0) {
-    return { filter: Prisma.empty, score: Prisma.sql`0.0` };
+    return { filter: db.raw.sql``.returns("pg/bool@1"), score: db.raw.sql`0.0`.returns(FLOAT8_CODEC) };
   }
 
-  const filter = Prisma.sql`AND (${Prisma.join(
-    authors.map((author) => Prisma.sql`strpos(lower(COALESCE(t.username, '')), ${author}) > 0`),
-    " OR ",
-  )})`;
+  const matches = authors.map((author) =>
+    db.raw.sql`strpos(lower(COALESCE(t.username, '')), ${author}) > 0`.returns("pg/bool@1"),
+  );
 
-  const score = Prisma.sql`GREATEST(${Prisma.join(
-    authors.map(
-      (author) =>
-        Prisma.sql`CASE
+  const scores = authors.map((author) =>
+    db.raw.sql`CASE
 									WHEN lower(COALESCE(t.username, '')) = ${author} THEN 1.0
 									WHEN strpos(lower(COALESCE(t.username, '')), ${author}) = 1 THEN 0.88
 									WHEN strpos(lower(COALESCE(t.username, '')), ${author}) > 0 THEN 0.76
 									ELSE 0.0
-								END`,
-    ),
-    ", ",
-  )})`;
+								END`.returns(FLOAT8_CODEC),
+  );
 
-  return { filter, score };
+  const anyMatch = joinSql(matches, db.raw.sql`OR`.returns("pg/text@1"));
+  const allScores = joinSql(scores, db.raw.sql`,`.returns("pg/text@1"));
+
+  return {
+    filter: db.raw.sql`AND (${anyMatch})`.returns("pg/bool@1"),
+    score: db.raw.sql`GREATEST(${allScores})`.returns(FLOAT8_CODEC),
+  };
 }
 
 interface SemanticInlineSearch {
-  authorFilter: Prisma.Sql;
-  authorScore: Prisma.Sql;
+  authorFilter: SqlFragment;
+  authorScore: SqlFragment;
   cursor: InlineSearchCursor.Payload | null;
   logger: Logger;
   pageQueryLimit: number;
-  photoDedupeKey: Prisma.Sql;
+  photoDedupeKey: SqlFragment;
   queryTime: string;
   ranking: SearchRanking.Query;
   textVector: string;
@@ -268,15 +253,16 @@ async function runSemanticInlineSearch(search: SemanticInlineSearch): Promise<In
     { searchMode: "semantic", userId, pageQueryLimit, candidateLimit: INLINE_QUERY_CANDIDATE_LIMIT },
     async () =>
       // Without iterative scan, HNSW stops at ef_search (40) rows and silently caps the vector pools.
-      await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`;
+      await db.transaction(async (tx) => {
+        await tx.execute(tx.raw.sql`SET LOCAL hnsw.iterative_scan = 'relaxed_order'`.affectedCount().build());
 
-        return await tx.$queryRaw<InlineImageSearchResult[]>(Prisma.sql`
+        return await tx.query(
+          tx.raw.sql`
 					WITH image_candidates AS (
 						SELECT p.id, p.user_id
 						FROM photos p
 						JOIN tweets t ON t.id = p.tweet_id AND t.user_id = p.user_id
-						WHERE p.user_id = ${userId}
+						WHERE p.user_id = ${userId}::uuid
 							AND p.deleted_at IS NULL
 							AND p.s3_path IS NOT NULL
 							AND p.classification IS NOT NULL
@@ -290,7 +276,7 @@ async function runSemanticInlineSearch(search: SemanticInlineSearch): Promise<In
 						SELECT p.id, p.user_id
 						FROM photos p
 						JOIN tweets t ON t.id = p.tweet_id AND t.user_id = p.user_id
-						WHERE p.user_id = ${userId}
+						WHERE p.user_id = ${userId}::uuid
 							AND p.deleted_at IS NULL
 							AND p.s3_path IS NOT NULL
 							AND p.classification IS NOT NULL
@@ -304,7 +290,7 @@ async function runSemanticInlineSearch(search: SemanticInlineSearch): Promise<In
 						SELECT p.id, p.user_id
 						FROM photos p
 						JOIN tweets t ON t.id = p.tweet_id AND t.user_id = p.user_id
-						WHERE p.user_id = ${userId}
+						WHERE p.user_id = ${userId}::uuid
 							AND p.deleted_at IS NULL
 							AND p.s3_path IS NOT NULL
 							AND ${SearchRanking.lexicalMatch(ranking)}
@@ -375,21 +361,27 @@ async function runSemanticInlineSearch(search: SemanticInlineSearch): Promise<In
 					WHERE duplicate_rank = 1
 						${
               cursor
-                ? Prisma.sql`AND (final_score, photo_id) < (${cursor.lastScore}::float8, ${cursor.lastPhotoId})`
-                : Prisma.empty
+                ? db.raw
+                    .sql`AND (final_score, photo_id) < (${cursor.lastScore}::float8, ${cursor.lastPhotoId})`.returns(
+                    "pg/bool@1",
+                  )
+                : db.raw.sql``.returns("pg/bool@1")
             }
 					ORDER BY final_score DESC NULLS LAST, photo_id DESC
 					LIMIT ${pageQueryLimit}
-						`);
+						`
+            .returnsRow(inlineImageSearchRow)
+            .build(),
+        );
       }),
   );
 }
 
 interface RecencyInlineSearch {
-  authorFilter: Prisma.Sql;
+  authorFilter: SqlFragment;
   logger: Logger;
   pageQueryLimit: number;
-  photoDedupeKey: Prisma.Sql;
+  photoDedupeKey: SqlFragment;
   photoOffset: number;
   userId: string;
 }
@@ -401,7 +393,8 @@ async function runRecencyInlineSearch(search: RecencyInlineSearch): Promise<Inli
     logger,
     { searchMode: "recency", userId, photoOffset, pageQueryLimit },
     async () =>
-      await prisma.$queryRaw<InlineImageSearchResult[]>(Prisma.sql`
+      await db.query(
+        db.raw.sql`
 					WITH ranked AS (
 						SELECT
 							p.id AS photo_id,
@@ -417,7 +410,7 @@ async function runRecencyInlineSearch(search: RecencyInlineSearch): Promise<Inli
 							) AS duplicate_rank
 						FROM photos p
 						JOIN tweets t ON t.id = p.tweet_id AND t.user_id = p.user_id
-						WHERE p.user_id = ${userId}
+						WHERE p.user_id = ${userId}::uuid
 							AND p.deleted_at IS NULL
 							AND p.s3_path IS NOT NULL
 							${authorFilter}
@@ -429,13 +422,16 @@ async function runRecencyInlineSearch(search: RecencyInlineSearch): Promise<Inli
 						username,
 						height,
 						width,
-						0.0 AS final_score
+						0.0::float8 AS final_score
 					FROM ranked
 					WHERE duplicate_rank = 1
 					ORDER BY photo_created_at DESC, photo_id DESC
 					OFFSET ${photoOffset}
 					LIMIT ${pageQueryLimit}
-				`),
+				`
+          .returnsRow(inlineImageSearchRow)
+          .build(),
+      ),
   );
 }
 
@@ -455,7 +451,7 @@ async function searchRankedInlinePhotos(
 
   const pageQueryLimit = INLINE_QUERY_PAGE_SIZE + 1;
   const photoOffset = Math.min(Math.max(Number(offset || "0") || 0, 0), MAX_INLINE_QUERY_PHOTO_OFFSET);
-  const photoDedupeKey = Prisma.sql`COALESCE(NULLIF(p.perceptual_hash, ''), p.id)`;
+  const photoDedupeKey = db.raw.sql`COALESCE(NULLIF(p.perceptual_hash, ''), p.id)`.returns("pg/text@1");
 
   const authorFilters = buildAuthorFilters(authors);
   const authorFilter = authorFilters.filter;

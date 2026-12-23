@@ -1,3 +1,4 @@
+import { or, param } from "@starlight/utils/prisma/client";
 import type { MemoryItemInput } from "@vectorize-io/hindsight-client";
 import { Cause, Context, Effect, Layer, RcMap, Schedule, Schema, Semaphore } from "effect";
 import type { ConversationKey } from "@/conversation/key";
@@ -77,16 +78,13 @@ export namespace HindsightRetention {
         namespaceId: string,
       ) {
         const stored = yield* database.query(async (client) => {
-          const namespace = await client.memoryNamespace.findUniqueOrThrow({ where: { id: namespaceId } });
+          const namespace = await client.orm.public.MemoryNamespace.where({ id: namespaceId }).firstOrThrow();
 
-          const pending = await client.memoryObservation.findMany({
-            where: {
-              id: { gt: namespace.retentionWatermark ?? 0n },
-              namespaceId,
-            },
-            orderBy: { id: "asc" },
-            select: { content: true, id: true },
-          });
+          const pending = await client.orm.public.MemoryObservation.where({ namespaceId })
+            .where((observation) => observation.id.gt(namespace.retentionWatermark ?? 0n))
+            .orderBy((observation) => observation.id.asc())
+            .select("content", "id")
+            .all();
 
           return { namespace, pending };
         });
@@ -108,15 +106,17 @@ export namespace HindsightRetention {
 
         const dayObservations = yield* database.query(
           async (client) =>
-            await client.memoryObservation.findMany({
-              where: {
-                namespaceId,
-                OR: days.map((day) => ({
-                  content: { path: ["timestamp"], string_starts_with: day },
-                })),
-              },
-              orderBy: { id: "asc" },
-            }),
+            await client.query(
+              client.raw.sql`
+                SELECT content
+                FROM memory_observations
+                WHERE namespace_id = ${namespaceId}::uuid
+                  AND left(content ->> 'timestamp', 10) = ANY(${param(days, { codecId: "pg/text@1" })}::text[])
+                ORDER BY id
+              `
+                .returnsRow({ content: client.sql.public.memory_observations.columns.content })
+                .build(),
+            ),
         );
 
         const contents = yield* Schema.decodeUnknownEffect(Schema.Array(ObservationContent))(
@@ -171,13 +171,11 @@ export namespace HindsightRetention {
 
         yield* database.query(
           async (client) =>
-            await client.memoryNamespace.updateMany({
-              where: {
-                id: stored.namespace.id,
-                OR: [{ retentionWatermark: null }, { retentionWatermark: { lt: sourceThrough } }],
-              },
-              data: { retentionWatermark: sourceThrough },
-            }),
+            await client.orm.public.MemoryNamespace.where({ id: stored.namespace.id })
+              .where((namespace) =>
+                or(namespace.retentionWatermark.isNull(), namespace.retentionWatermark.lt(sourceThrough)),
+              )
+              .updateAndCount({ retentionWatermark: sourceThrough }),
         );
         yield* Effect.logInfo("Hindsight conversation retention completed").pipe(
           Effect.annotateLogs({
@@ -200,10 +198,11 @@ export namespace HindsightRetention {
       const flush = Effect.fn("HindsightRetention.flush")(function* flush(key: ConversationKey.Db) {
         const namespace = yield* database.query(
           async (client) =>
-            await client.memoryNamespace.findUnique({
-              where: { ownerKey: `conversation:${key.assistantId}:${key.chatId}:${key.threadKey}` },
-              select: { id: true },
-            }),
+            await client.orm.public.MemoryNamespace.where({
+              ownerKey: `conversation:${key.assistantId}:${key.chatId}:${key.threadKey}`,
+            })
+              .select("id")
+              .first(),
         );
 
         if (namespace === null) return;
@@ -226,7 +225,8 @@ export namespace HindsightRetention {
         const retainReady = database
           .query(
             async (client) =>
-              await client.$queryRaw<{ readonly id: string }[]>`
+              await client.query(
+                client.raw.sql`
                 SELECT namespace.id
                 FROM memory_namespaces AS namespace
                 JOIN LATERAL (
@@ -246,7 +246,10 @@ export namespace HindsightRetention {
                   )
                 ORDER BY pending.newest_at ASC, namespace.id ASC
                 LIMIT 100
-              `,
+              `
+                  .returnsRow({ id: client.sql.public.memory_namespaces.columns.id })
+                  .build(),
+              ),
           )
           .pipe(
             // Idle scans run every 30 seconds; only scans with work get a trace.

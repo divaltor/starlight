@@ -1,6 +1,7 @@
-import { prisma } from "@starlight/utils";
+import { db, photoExternalId } from "@starlight/utils";
 import type { Tweet } from "@the-convocation/twitter-scraper";
 import { Queue, Worker } from "bullmq";
+import { Schema } from "effect";
 import UserAgent from "user-agents";
 import { logger } from "@/logger";
 import { classificationQueue } from "@/queue/classification";
@@ -45,25 +46,24 @@ export const imagesWorker = new Worker<ImageCollectorJobData>(
     const userAgent = new UserAgent();
 
     // We can safely update Tweet record here, because we created Tweet object in scrapper queue
-    const tweetRecord = await prisma.tweet.update({
-      where: { tweetId: { userId, id } },
-      data: {
-        tweetData: tweet,
-        photos: {
-          createMany: {
-            data: tweet.photos.map((photo) => ({
+    const tweetRecord = await db.orm.public.Tweet.where({ id, userId })
+      .include("photos")
+      .updateFirst({
+        tweetData: Schema.decodeSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(tweet)),
+        photos: (photos) =>
+          photos.create(
+            tweet.photos.map((photo) => ({
               id: photo.id,
               originalUrl: photo.url,
             })),
             // Guaranteed that if we'll restart a job then we won't have additional photos in Tweet relation
-            skipDuplicates: true,
-          },
-        },
-      },
-      include: {
-        photos: true,
-      },
-    });
+            { onConflict: "skip" },
+          ),
+      });
+
+    if (!tweetRecord) {
+      throw new Error("Tweet not found");
+    }
 
     logger.info({ tweetId: tweet.id, userId, photos: tweetRecord.photos.length }, "Tweet upserted with photos");
 
@@ -110,17 +110,13 @@ export const imagesWorker = new Worker<ImageCollectorJobData>(
 
       if (existingPhoto) {
         if (!refreshedPhotoIds.has(existingPhoto.id)) {
-          await prisma.photo.update({
-            where: { photoId: { id: existingPhoto.id, userId } },
-            data: { updatedAt: refreshTimestamp },
+          await db.orm.public.Photo.where({ id: existingPhoto.id, userId }).updateFirst({
+            updatedAt: refreshTimestamp,
           });
           refreshedPhotoIds.add(existingPhoto.id);
         }
 
-        await prisma.photo.update({
-          where: { photoId: { id: photo.id, userId } },
-          data: { deletedAt: refreshTimestamp },
-        });
+        await db.orm.public.Photo.where({ id: photo.id, userId }).updateFirst({ deletedAt: refreshTimestamp });
 
         logger.info(
           {
@@ -135,7 +131,7 @@ export const imagesWorker = new Worker<ImageCollectorJobData>(
       } else {
         const extension = photo.originalUrl.split(".").pop() ?? "jpg";
 
-        const photoName = `${photo.externalId}.${extension}`;
+        const photoName = `${photoExternalId(photo)}.${extension}`;
 
         const [, hash, metadata] = await Promise.all([
           s3.write(`media/${photoName}`, imageBuffer),
@@ -143,14 +139,11 @@ export const imagesWorker = new Worker<ImageCollectorJobData>(
           new Bun.Image(imageBuffer).metadata().catch(() => ({ height: null, width: null })),
         ]);
 
-        await prisma.photo.update({
-          where: { photoId: { id: photo.id, userId } },
-          data: {
-            perceptualHash: hash,
-            s3Path: `media/${photoName}`,
-            height: metadata.height,
-            width: metadata.width,
-          },
+        await db.orm.public.Photo.where({ id: photo.id, userId }).updateFirst({
+          perceptualHash: hash,
+          s3Path: `media/${photoName}`,
+          height: metadata.height,
+          width: metadata.width,
         });
 
         // Enqueue classification job

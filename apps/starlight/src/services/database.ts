@@ -1,6 +1,5 @@
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@starlight/utils/generated/prisma/client";
-import type { Prisma } from "@starlight/utils/generated/prisma/client";
+import { createDatabaseClient } from "@starlight/utils/prisma/client";
+import type { DatabaseClient, DatabaseTransaction } from "@starlight/utils/prisma/client";
 import { Context, Effect, Layer, Schema } from "effect";
 
 export namespace Database {
@@ -20,9 +19,9 @@ export namespace Database {
   }) {}
 
   export interface Interface {
-    readonly query: <A>(operation: (client: PrismaClient) => Promise<A>) => Effect.Effect<A, QueryError>;
+    readonly query: <A>(operation: (client: DatabaseClient) => Promise<A>) => Effect.Effect<A, QueryError>;
     readonly transaction: <A>(
-      operation: (client: Prisma.TransactionClient) => Promise<A>,
+      operation: (client: DatabaseTransaction) => Promise<A>,
     ) => Effect.Effect<A, TransactionError>;
   }
 
@@ -32,20 +31,19 @@ export namespace Database {
     return Layer.effect(
       Service,
       Effect.gen(function* make() {
-        const client = new PrismaClient({
-          adapter: new PrismaPg({ connectionString }),
-        });
+        const client = createDatabaseClient(connectionString);
 
         yield* Effect.acquireRelease(
           Effect.tryPromise({
             try: async () => {
-              await client.$connect();
+              // connect() only creates the pool, so an unreachable server shows up on the first query
+              await client.query(client.raw.sql`SELECT 1 AS ok`.returnsRow({ ok: "pg/int4@1" }).build());
             },
             catch: (cause) => new StartupError({ cause, message: "Failed to connect to PostgreSQL" }),
           }),
           () =>
             Effect.promise(async () => {
-              await client.$disconnect();
+              await client.close();
             }),
         );
 
@@ -57,7 +55,7 @@ export namespace Database {
 
         const transaction: Interface["transaction"] = (operation) =>
           Effect.tryPromise({
-            try: async () => await client.$transaction(operation),
+            try: async () => await client.transaction(operation),
             catch: (cause) => new TransactionError({ cause, message: "Database transaction failed" }),
           }).pipe(Effect.uninterruptible);
 

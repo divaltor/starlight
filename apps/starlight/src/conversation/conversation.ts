@@ -129,10 +129,9 @@ export namespace Conversation {
           await run(
             database.query(
               async (client) =>
-                await client.chat.findUnique({
-                  where: { id: BigInt(chatId) },
-                  select: { isPremium: true, isPrivate: true, title: true },
-                }),
+                await client.orm.public.Chat.where({ id: BigInt(chatId) })
+                  .select("isPremium", "isPrivate", "title")
+                  .first(),
             ),
           ),
         delivery: deliveryTask,
@@ -212,7 +211,10 @@ export namespace Conversation {
       models.setProvider(OpenRouter.provider(options.openRouterApiKey, profile));
 
       yield* database
-        .query(async (client) => await client.$executeRawUnsafe(`CREATE SCHEMA IF NOT EXISTS ${DURABLE_SCHEMA}`))
+        .query(
+          async (client) =>
+            await client.execute(client.raw.sql`CREATE SCHEMA IF NOT EXISTS durable`.affectedCount().build()),
+        )
         .pipe(Effect.mapError((cause) => new StartupError({ cause, message: "Failed to create the durable schema" })));
 
       const ready = yield* Latch.make(true);
@@ -306,8 +308,7 @@ export namespace Conversation {
       const admit = Effect.fn("Conversation.admit")(function* admit(input: AdmissionInput) {
         const senderUserId = yield* database
           .transaction(async (transaction) => {
-            await transaction.chat.upsert({
-              where: { id: BigInt(input.key.chatId) },
+            await transaction.orm.public.Chat.upsert({
               create: {
                 id: BigInt(input.key.chatId),
                 // Direct messages stay private by default; groups opt in via the flag.
@@ -321,8 +322,8 @@ export namespace Conversation {
             const sender =
               input.payload.senderId === null
                 ? null
-                : await transaction.user.upsert({
-                    where: { telegramId: BigInt(input.payload.senderId) },
+                : await transaction.orm.public.User.upsert({
+                    conflictOn: ["telegramId"],
                     create: {
                       firstName: input.payload.senderFirstName,
                       isBot: input.payload.senderIsBot ?? false,

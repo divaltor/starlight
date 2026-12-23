@@ -1,7 +1,5 @@
 import type { FileFlavor } from "@grammyjs/files";
-import type { Message, MessageEntity, MessageOrigin } from "@grammyjs/types";
 import type { Chat, ChatMember, User } from "@starlight/utils";
-import type { Tweet } from "@the-convocation/twitter-scraper";
 import { Schema } from "effect";
 import type { Context as BaseContext } from "grammy";
 import type { Logger } from "@/logger";
@@ -41,19 +39,3 @@ export const Classification = Schema.Struct({
 export type Classification = typeof Classification.Type;
 
 export type Context = FileFlavor<BaseContext & ExtendedContext>;
-
-declare global {
-  // biome-ignore lint/style/noNamespace: Prisma
-  namespace PrismaJson {
-    type TweetType = Tweet;
-
-    // oxlint-disable-next-line sonarjs/redundant-type-aliases -- prisma-json-types-generator resolves fields by alias name
-    type ClassificationType = Classification;
-
-    type MessageEntitiesType = MessageEntity[];
-
-    type ForwardOriginType = MessageOrigin;
-
-    type TelegramMessageType = Message;
-  }
-}

@@ -1,22 +1,16 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { call } from "@orpc/server";
 import { CookieEncryption } from "@starlight/crypto";
-import { prisma } from "@starlight/utils";
+import { db } from "@starlight/utils";
 import type { User } from "@starlight/utils";
 import { createContext } from "../src/context";
 import { getUserProfile } from "../src/routers/profiles";
-
-const original = {
-  findUnique: prisma.user.findUnique,
-  update: prisma.user.update,
-};
 
 const encryptionKey = "a".repeat(64);
 const encryptionSalt = "cookie-test-salt";
 
 afterEach(() => {
-  Reflect.set(prisma.user, "findUnique", original.findUnique);
-  Reflect.set(prisma.user, "update", original.update);
+  Reflect.deleteProperty(db.orm.public.User, "where");
 });
 
 test.each([
@@ -42,16 +36,10 @@ test.each([
     updatedAt: new Date(0),
   };
 
-  Reflect.set(
-    prisma.user,
-    "findUnique",
-    mock(async () => await Promise.resolve({ ...storedUser })),
-  );
-  Reflect.set(
-    prisma.user,
-    "update",
-    mock(async (args: { data: Pick<User, "cookies"> }) => await Promise.resolve(Object.assign(storedUser, args.data))),
-  );
+  Reflect.set(db.orm.public.User, "where", () => ({
+    select: () => ({ first: async () => await Promise.resolve({ ...storedUser }) }),
+    updateFirst: async (data: Partial<User>) => await Promise.resolve(Object.assign(storedUser, data)),
+  }));
 
   const profile = await call(getUserProfile, undefined, {
     context: createContext({

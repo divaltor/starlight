@@ -53,7 +53,7 @@ export namespace DialogueContinuation {
           const chat = yield* database
             .query(
               async (client) =>
-                await client.chat.findUniqueOrThrow({ where: { id: key.chatId }, select: { isPrivate: true } }),
+                await client.orm.public.Chat.where({ id: key.chatId }).select("isPrivate").firstOrThrow(),
             )
             .pipe(Effect.mapError((cause) => EvaluationError.fromCause(cause)));
 

@@ -13,8 +13,7 @@ privateChat.command("start").use(async (ctx, next) => {
       const database = yield* Database.Service;
       yield* database.query(
         async (client) =>
-          await client.chat.upsert({
-            where: { id: BigInt(ctx.chat.id) },
+          await client.orm.public.Chat.upsert({
             create: { id: BigInt(ctx.chat.id), username: ctx.chat.username },
             update: {},
           }),

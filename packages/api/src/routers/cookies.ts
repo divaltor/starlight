@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/client";
 import { CookieEncryption } from "@starlight/crypto";
-import { prisma } from "@starlight/utils";
+import { db } from "@starlight/utils";
 import { z } from "zod";
 import type { Context } from "../context";
 import { protectedProcedure } from "../middlewares/auth";
@@ -32,14 +32,7 @@ export const saveCookies = protectedProcedure.input(cookiesSchema).handler(async
     context.config.cookieEncryptionSalt,
   ).encrypt(input.cookies, context.user.id.toString());
 
-  await prisma.user.update({
-    where: {
-      id: context.databaseUserId,
-    },
-    data: {
-      cookies: encryptedCookies,
-    },
-  });
+  await db.orm.public.User.where({ id: context.databaseUserId }).updateFirst({ cookies: encryptedCookies });
 });
 
 export const verifyCookies = async ({ context }: { context: AuthContext & Context }) => {
@@ -48,14 +41,7 @@ export const verifyCookies = async ({ context }: { context: AuthContext & Contex
       return { hasValidCookies: false };
     }
 
-    const user = await prisma.user.findUnique({
-      where: {
-        id: context.databaseUserId,
-      },
-      select: {
-        cookies: true,
-      },
-    });
+    const user = await db.orm.public.User.where({ id: context.databaseUserId }).select("cookies").first();
 
     const storedCookies = user?.cookies;
 
@@ -84,12 +70,5 @@ export const deleteCookies = protectedProcedure.handler(async ({ context }) => {
     });
   }
 
-  await prisma.user.update({
-    where: {
-      id: context.databaseUserId,
-    },
-    data: {
-      cookies: null,
-    },
-  });
+  await db.orm.public.User.where({ id: context.databaseUserId }).updateFirst({ cookies: null });
 });

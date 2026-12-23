@@ -1,4 +1,4 @@
-import { prisma } from "@starlight/utils";
+import { and, db, not } from "@starlight/utils";
 import { logger } from "@/logger";
 import { calculateHashDistance, calculatePerceptualHash } from "@/services/image";
 
@@ -31,28 +31,18 @@ export async function findSimilarPhotos(
 
     logger.debug({ prefix, field, maxCandidates }, "Searching for similar photos");
 
-    const candidates = await prisma.photo.findMany({
-      where: {
-        [field]: prefix,
-        perceptualHash: { not: null },
-        deletedAt: null,
-        NOT:
-          hasExcludedPhoto && hasExcludedUser
-            ? {
-                AND: [{ id: excludePhotoId }, { userId: excludeUserId }],
-              }
-            : undefined,
-      },
-      select: {
-        id: true,
-        userId: true,
-        perceptualHash: true,
-        s3Path: true,
-        originalUrl: true,
-        tweetId: true,
-      },
-      take: maxCandidates,
-    });
+    const candidates = await db.orm.public.Photo.where((photo) =>
+      and(photo[field].eq(prefix), photo.perceptualHash.isNotNull(), photo.deletedAt.isNull()),
+    )
+      .with(
+        (query) =>
+          hasExcludedPhoto &&
+          hasExcludedUser &&
+          query.where((photo) => not(and(photo.id.eq(excludePhotoId!), photo.userId.eq(excludeUserId!)))),
+      )
+      .select("id", "userId", "perceptualHash", "s3Path", "originalUrl", "tweetId")
+      .limit(maxCandidates)
+      .all();
 
     if (candidates.length === 0) {
       continue;

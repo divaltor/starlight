@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@starlight/utils/generated/prisma/client";
+import { createDatabaseClient } from "@starlight/utils/prisma/client";
 import { Experimental_DecisionMockModelV4 } from "ai/test";
 import { Effect, Layer, Tracer } from "effect";
 import { DialogueContinuation } from "@/ai/dialogue-continuation";
@@ -68,21 +67,12 @@ async function runDecision(options: {
   readonly probability?: number;
   readonly replyMessageId?: number;
 }) {
-  const baseClient = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: "postgresql://test:test@127.0.0.1:1/test" }),
-  });
-
-  const client = Object.assign(
-    baseClient,
-    baseClient.$extends({
-      query: {
-        chat: {
-          // oxlint-disable-next-line typescript/promise-function-async -- settled fixture promise needs no async wrapper
-          findUniqueOrThrow: () => Promise.resolve({ isPrivate: options.isPrivate ?? false }),
-        },
-      },
+  const client = createDatabaseClient("postgresql://test:test@127.0.0.1:1/test");
+  Reflect.set(client.orm.public.Chat, "where", () => ({
+    select: () => ({
+      firstOrThrow: async () => await Promise.resolve({ isPrivate: options.isPrivate ?? false }),
     }),
-  );
+  }));
 
   const requests: Parameters<Experimental_DecisionMockModelV4["doDecide"]>[0][] = [];
 
@@ -179,7 +169,7 @@ async function runDecision(options: {
     ),
   );
 
-  await client.$disconnect();
+  await client.close();
 
   return { decision, spans, state: requests[0]?.state };
 }

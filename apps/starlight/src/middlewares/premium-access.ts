@@ -20,7 +20,9 @@ const premiumAccess: MiddlewareFn = async (ctx, next) => {
 
       return yield* database.query(
         async (client) =>
-          await client.chat.findUnique({ where: { id: BigInt(chatId) }, select: { isPremium: true, isPrivate: true } }),
+          await client.orm.public.Chat.where({ id: BigInt(chatId) })
+            .select("isPremium", "isPrivate")
+            .first(),
       );
     }),
   );

@@ -1,6 +1,6 @@
 import { CookieEncryption } from "@starlight/crypto";
 import type { User } from "@starlight/utils";
-import { prisma } from "@starlight/utils";
+import { db, or } from "@starlight/utils";
 import { Scraper } from "@the-convocation/twitter-scraper";
 import type { QueryTweetsResponse, Tweet } from "@the-convocation/twitter-scraper";
 import { Queue, Worker } from "bullmq";
@@ -41,11 +41,11 @@ interface ScrapeBatchResult {
   newTweets: {
     id: string;
     userId: string;
-    tweetData: Tweet;
+    tweetData: Schema.Json;
   }[];
   newTweetsInBatch: number;
   tweetsToQueue: { tweet: Tweet; userId: string }[];
-  updatedTweets: { id: string; tweetData: Tweet }[];
+  updatedTweets: { id: string; tweetData: Schema.Json }[];
 }
 
 function collectTimelineTweets(
@@ -64,6 +64,7 @@ function collectTimelineTweets(
 
   for (const [index, tweet] of tweets.entries()) {
     if (tweet.id !== undefined && tweet.id !== "") {
+      const tweetData = Schema.decodeSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(tweet));
       const isNewTweet = !existingTweetMap.has(tweet.id);
 
       if (isNewTweet) {
@@ -72,13 +73,13 @@ function collectTimelineTweets(
         result.newTweets.push({
           id: tweet.id,
           userId,
-          tweetData: tweet,
+          tweetData,
         });
       } else {
         result.consecutiveKnownTweets++;
         result.updatedTweets.push({
           id: tweet.id,
-          tweetData: tweet,
+          tweetData,
         });
       }
 
@@ -117,11 +118,7 @@ export const scrapperWorker = new Worker<ScrapperJobData>(
     let user: User;
 
     try {
-      user = await prisma.user.findUniqueOrThrow({
-        where: {
-          id: userId,
-        },
-      });
+      user = await db.orm.public.User.where({ id: userId }).firstOrThrow();
     } catch (error) {
       logger.error({ err: error, userId }, "User not found");
       throw error;
@@ -188,14 +185,11 @@ export const scrapperWorker = new Worker<ScrapperJobData>(
     // Step 1: Batch check existing tweets
     const tweetIds = timeline.tweets.map((tweet) => tweet.id).filter((id) => id !== undefined);
 
-    const existingTweets = await prisma.tweet.findMany({
-      where: {
-        userId,
-        id: { in: tweetIds },
-        photos: { every: { OR: [{ s3Path: { not: null } }, { deletedAt: { not: null } }] } },
-      },
-      select: { id: true, createdAt: true },
-    });
+    const existingTweets = await db.orm.public.Tweet.where({ userId })
+      .where((tweet) => tweet.id.in(tweetIds))
+      .where((tweet) => tweet.photos.every((photo) => or(photo.s3Path.isNotNull(), photo.deletedAt.isNotNull())))
+      .select("id", "createdAt")
+      .all();
 
     const existingTweetMap = new Map(existingTweets.map((tweet) => [tweet.id, tweet.createdAt]));
 
@@ -208,13 +202,10 @@ export const scrapperWorker = new Worker<ScrapperJobData>(
     );
 
     // Step 3: Execute batch operations in transaction
-    await prisma.$transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       // Batch create new tweets
       if (newTweets.length > 0) {
-        await tx.tweet.createMany({
-          data: newTweets,
-          skipDuplicates: true,
-        });
+        await tx.orm.public.Tweet.createAndCount(newTweets, { onConflict: "skip" });
       }
 
       // Batch update existing tweets
@@ -222,10 +213,7 @@ export const scrapperWorker = new Worker<ScrapperJobData>(
         await Promise.all(
           updatedTweets.map(
             async (tweet) =>
-              await tx.tweet.update({
-                where: { tweetId: { userId, id: tweet.id } },
-                data: { tweetData: tweet.tweetData },
-              }),
+              await tx.orm.public.Tweet.where({ id: tweet.id, userId }).updateFirst({ tweetData: tweet.tweetData }),
           ),
         );
       }

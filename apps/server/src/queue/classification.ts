@@ -1,4 +1,4 @@
-import { Prisma, prisma } from "@starlight/utils";
+import { db, photoUrl } from "@starlight/utils";
 import { Queue, Worker } from "bullmq";
 import { Schema } from "effect";
 import env from "@/env";
@@ -62,16 +62,7 @@ export const classificationWorker = new Worker<PhotoJobData>(
     logger.info({ photoId, userId, requestId }, "Classifying photo");
 
     // Fetch photo record to get URL
-    const photo = await prisma.photo.findUnique({
-      where: { photoId: { id: photoId, userId } },
-      select: {
-        id: true,
-        userId: true,
-        classification: true,
-        s3Url: true,
-        s3Path: true,
-      },
-    });
+    const photo = await db.orm.public.Photo.where({ id: photoId, userId }).select("s3Path").first();
 
     if (!photo) {
       logger.error({ photoId, userId, requestId }, "Photo not found");
@@ -79,7 +70,9 @@ export const classificationWorker = new Worker<PhotoJobData>(
       return;
     }
 
-    if (photo.s3Url === undefined || photo.s3Url === "") {
+    const imageUrl = photoUrl(photo);
+
+    if (imageUrl === undefined) {
       logger.warn({ photoId, userId, requestId }, "Photo is missing an S3 URL");
       throw new Error("Photo has no URL for classification");
     }
@@ -96,7 +89,7 @@ export const classificationWorker = new Worker<PhotoJobData>(
       response = await fetch(new URL("/v1/classify", env.ML_BASE_URL), {
         method: "POST",
         headers,
-        body: JSON.stringify({ image: photo.s3Url, include_embeddings: env.ENABLE_EMBEDDINGS }),
+        body: JSON.stringify({ image: imageUrl, include_embeddings: env.ENABLE_EMBEDDINGS }),
         signal: AbortSignal.timeout(CLASSIFICATION_TIMEOUT_MS),
       });
     } catch (error) {
@@ -128,17 +121,17 @@ export const classificationWorker = new Worker<PhotoJobData>(
       tagger: parsed.tagger,
     };
 
-    await prisma.photo.update({
-      where: { photoId: { id: photoId, userId } },
-      data: { classification },
-    });
+    await db.orm.public.Photo.where({ id: photoId, userId }).updateFirst({ classification });
 
     if (parsed.embeddings?.image !== undefined && parsed.embeddings.image !== null) {
       const textVecStr = `[${parsed.embeddings.text.join(",")}]`;
       const imageVecStr = `[${parsed.embeddings.image.join(",")}]`;
 
-      await prisma.$executeRaw(
-        Prisma.sql`UPDATE photos SET tag_vec = ${textVecStr}::vector, image_vec = ${imageVecStr}::vector WHERE id = ${photoId} AND user_id = ${userId}`,
+      await db.execute(
+        db.raw
+          .sql`UPDATE photos SET tag_vec = ${textVecStr}::vector, image_vec = ${imageVecStr}::vector WHERE id = ${photoId} AND user_id = ${userId}::uuid`
+          .affectedCount()
+          .build(),
       );
       logger.info({ photoId, userId, requestId }, "Photo classified and embedded");
 

@@ -1,5 +1,6 @@
 import { afterAll, expect, mock, spyOn, test } from "bun:test";
 import type { Tweet } from "@the-convocation/twitter-scraper";
+import { Schema } from "effect";
 
 if (process.env.PHOTO_PIPELINE_INTEGRATION === "1") {
   const databaseUrl = new URL(process.env.DATABASE_URL!);
@@ -52,7 +53,7 @@ const photoOrigin =
 afterAll(async () => {
   if (process.env.PHOTO_PIPELINE_INTEGRATION !== "1") return;
 
-  const { prisma } = await import("@starlight/utils");
+  const { db } = await import("@starlight/utils");
   const { imagesQueue, imagesWorker } = await import("@/queue/image-collector");
   const { scrapperQueue, scrapperWorker } = await import("@/queue/scrapper");
   const { classificationQueue, classificationWorker } = await import("@/queue/classification");
@@ -65,7 +66,7 @@ afterAll(async () => {
     embeddingsWorker.close(),
   ]);
   await Promise.all([imagesQueue.close(), scrapperQueue.close(), classificationQueue.close(), embeddingsQueue.close()]);
-  await prisma.$disconnect();
+  await db.close();
   await redis.quit();
   await objectStorage!.stop(true);
   await photoOrigin!.stop(true);
@@ -77,7 +78,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
   { crossUser: true, pending: false },
   { crossUser: true, pending: true },
 ])("test_collects_photos_per_user_when_%j", async (params) => {
-  const { prisma } = await import("@starlight/utils");
+  const { and, db } = await import("@starlight/utils");
   const { retrieveUserTweets } = await import("@starlight/api/routers/tweets");
   const { Scraper } = await import("@the-convocation/twitter-scraper");
   const { imagesQueue, imagesWorker } = await import("@/queue/image-collector");
@@ -116,21 +117,24 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
   const unseenTweet: Tweet = { ...tweet, id: "300", photos: [] };
 
   try {
-    await prisma.user.createMany({
-      data: userIds.map((id, index) => ({
+    await db.orm.public.User.createAndCount(
+      userIds.map((id, index) => ({
         id,
         telegramId: BigInt(`0x${userId.replaceAll("-", "").slice(0, 12)}`) + BigInt(index),
         firstName: "Photo pipeline test",
         cookies: JSON.stringify([{ "Host raw": "https://x.com/", "Name raw": "twid", "Content raw": "u=123" }]),
       })),
-    });
-    await prisma.tweet.createMany({
-      data: [
+    );
+    await db.orm.public.Tweet.createAndCount(
+      [
         { id: "1", userId: canonicalUserId, tweetData: canonicalTweet },
         { id: tweet.id!, userId, tweetData: tweet },
         ...knownTweets.map((knownTweet) => ({ id: knownTweet.id!, userId, tweetData: knownTweet })),
-      ],
-    });
+      ].map((row) => ({
+        ...row,
+        tweetData: Schema.decodeSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(row.tweetData)),
+      })),
+    );
 
     const image = await sharpModule
       .default({ create: { width: 48, height: 32, channels: 3, background: "red" } })
@@ -143,16 +147,13 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     const canonicalJob = await imagesWorker.getNextJob("canonical-test", { block: false });
     await imagesWorker.processJob(canonicalJob, "canonical-test", () => false);
     expect(await canonicalJob.getState()).toBe("completed");
-    await prisma.photo.update({
-      where: { photoId: { id: canonicalPhotoId, userId: canonicalUserId } },
-      data: { updatedAt: canonicalTimestamp },
+    await db.orm.public.Photo.where({ id: canonicalPhotoId, userId: canonicalUserId }).updateFirst({
+      updatedAt: canonicalTimestamp,
     });
 
     if (params.pending) {
-      await prisma.photo.create({
-        data: { id: "101", userId, tweetId: "100", originalUrl: tweet.photos[0]!.url },
-      });
-      const pending = await prisma.photo.findUniqueOrThrow({ where: { photoId: { id: "101", userId } } });
+      await db.orm.public.Photo.create({ id: "101", userId, tweetId: "100", originalUrl: tweet.photos[0]!.url });
+      const pending = await db.orm.public.Photo.where({ id: "101", userId }).firstOrThrow();
       expect(pending.s3Path).toBeNull();
       expect(pending.deletedAt).toBeNull();
     }
@@ -163,12 +164,10 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     await imagesWorker.processJob(imageJob, "photo-test", () => false);
     expect(await imageJob.getState()).toBe("completed");
 
-    const collected = await prisma.photo.findUniqueOrThrow({ where: { photoId: { id: "101", userId } } });
+    const collected = await db.orm.public.Photo.where({ id: "101", userId }).firstOrThrow();
     expect(collected.deletedAt === null).toBe(params.crossUser);
 
-    const canonical = await prisma.photo.findUniqueOrThrow({
-      where: { photoId: { id: canonicalPhotoId, userId: canonicalUserId } },
-    });
+    const canonical = await db.orm.public.Photo.where({ id: canonicalPhotoId, userId: canonicalUserId }).firstOrThrow();
 
     expect(canonical.updatedAt.getTime() > canonicalTimestamp.getTime()).toBe(!params.crossUser);
     expect(canonical.deletedAt).toBeNull();
@@ -190,7 +189,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     const retryJob = await imagesWorker.getNextJob("retry-test", { block: false });
     await imagesWorker.processJob(retryJob, "retry-test", () => false);
     expect(await retryJob.getState()).toBe("completed");
-    const retried = await prisma.photo.findUniqueOrThrow({ where: { photoId: { id: "101", userId } } });
+    const retried = await db.orm.public.Photo.where({ id: "101", userId }).firstOrThrow();
     expect(retried.deletedAt).toEqual(collected.deletedAt);
     expect(retried.s3Path).toBe(collected.s3Path);
 
@@ -203,20 +202,26 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
     const scrapeJob = await scrapperWorker.getNextJob("scrape-test", { block: false });
     await scrapperWorker.processJob(scrapeJob, "scrape-test", () => false);
     expect(await scrapeJob.getState()).toBe("completed");
-    expect(await prisma.tweet.findUnique({ where: { tweetId: { id: "300", userId } } })).toBeNull();
+    expect(await db.orm.public.Tweet.where({ id: "300", userId }).first()).toBeNull();
     const delayedJobs = await scrapperQueue.getJobs(["delayed"]);
     expect(delayedJobs.filter((job) => job.data.userId === userId)).toHaveLength(0);
 
-    await prisma.photo.create({
-      data: { id: "102", userId, tweetId: "100", originalUrl: "https://photo.invalid/pending.jpg" },
+    await db.orm.public.Photo.create({
+      id: "102",
+      userId,
+      tweetId: "100",
+      originalUrl: "https://photo.invalid/pending.jpg",
     });
     await scrapperQueue.add("mixed", { userId, count: 0, limit: 1 });
     const mixedJob = await scrapperWorker.getNextJob("mixed-test", { block: false });
     await scrapperWorker.processJob(mixedJob, "mixed-test", () => false);
     expect(await mixedJob.getState()).toBe("completed");
-    expect(await prisma.tweet.findUnique({ where: { tweetId: { id: "300", userId } } })).not.toBeNull();
+    expect(await db.orm.public.Tweet.where({ id: "300", userId }).first()).not.toBeNull();
 
-    const availablePhotos = await prisma.photo.findMany({ where: { userId, ...prisma.photo.available() } });
+    const availablePhotos = await db.orm.public.Photo.where({ userId })
+      .where((photo) => and(photo.deletedAt.isNull(), photo.s3Path.isNotNull()))
+      .all();
+
     expect(availablePhotos.map((photo) => photo.id)).toEqual(params.crossUser ? ["101"] : ["2"]);
     const gallery = await retrieveUserTweets({ userId, limit: 30 });
     expect(gallery.tweets.flatMap((item) => item.photos.map((photo) => photo.id))).toEqual(
@@ -243,9 +248,9 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
       );
     }
 
-    await prisma.photo.deleteMany({ where: { userId: { in: userIds } } });
-    await prisma.tweet.deleteMany({ where: { userId: { in: userIds } } });
-    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    await db.orm.public.Photo.where((row) => row.userId.in(userIds)).deleteAndCount();
+    await db.orm.public.Tweet.where((row) => row.userId.in(userIds)).deleteAndCount();
+    await db.orm.public.User.where((row) => row.id.in(userIds)).deleteAndCount();
     uploadedImages.clear();
   }
 });

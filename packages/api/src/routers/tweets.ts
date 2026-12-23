@@ -1,12 +1,22 @@
 import { ORPCError } from "@orpc/client";
-import { Prisma, prisma } from "@starlight/utils";
-import type { Tweet, User } from "@starlight/utils";
+import { and, db, or, param } from "@starlight/utils";
+import type { User } from "@starlight/utils";
 import { z } from "zod";
 import { no, publicProcedure } from "..";
 import { maybeAuthProcedure, protectedProcedure } from "../middlewares/auth";
 import { Cursor, CursorPayloadSchema } from "../utils/cursor";
 import type { CursorPayload } from "../utils/cursor";
 import { transformTweets } from "../utils/transformations";
+
+const withAvailablePhotos = db.orm.public.Tweet.fragment((tweets) =>
+  tweets
+    .where((tweet) => tweet.photos.some((photo) => and(photo.deletedAt.isNull(), photo.s3Path.isNotNull())))
+    .include("photos", (photos) =>
+      photos
+        .where((photo) => and(photo.deletedAt.isNull(), photo.s3Path.isNotNull()))
+        .orderBy((photo) => photo.createdAt.desc()),
+    ),
+);
 
 const TweetsQuery = z.object({
   username: z.string().optional(),
@@ -23,10 +33,9 @@ export const listUserTweets = maybeAuthProcedure.input(TweetsQuery).handler(asyn
   let targetUser: Pick<User, "id" | "telegramId" | "username" | "isPublic"> | null = null;
 
   if (input.username !== undefined && input.username !== "") {
-    targetUser = await prisma.user.findUnique({
-      where: { username: input.username },
-      select: { id: true, telegramId: true, username: true, isPublic: true },
-    });
+    targetUser = await db.orm.public.User.where({ username: input.username })
+      .select("id", "telegramId", "username", "isPublic")
+      .first();
 
     if (!targetUser) {
       throw new ORPCError("NOT_FOUND", {
@@ -36,10 +45,9 @@ export const listUserTweets = maybeAuthProcedure.input(TweetsQuery).handler(asyn
     }
   } else if (user) {
     // Own tweets (authenticated, no username provided)
-    targetUser = await prisma.user.findUnique({
-      where: { telegramId: user.id },
-      select: { id: true, telegramId: true, username: true, isPublic: true },
-    });
+    targetUser = await db.orm.public.User.where({ telegramId: BigInt(user.id) })
+      .select("id", "telegramId", "username", "isPublic")
+      .first();
   } else {
     // Anonymous cannot request own tweets without specifying a username
     throw new ORPCError("UNAUTHORIZED", {
@@ -89,41 +97,15 @@ export const retrieveUserTweets = no
         }
       }
 
-      const whereClause: Prisma.TweetWhereInput = {
-        userId,
-      };
-
-      if (cursorData) {
-        const cursorDate = new Date(cursorData.createdAt);
-        whereClause.OR = [
-          { createdAt: { lt: cursorDate } },
-          { createdAt: cursorDate, id: { lt: cursorData.lastTweetId } },
-        ];
-      }
-
-      const tweets = await prisma.tweet.findMany({
-        where: {
-          ...whereClause,
-          ...prisma.tweet.available(),
-        },
-        include: {
-          photos: {
-            where: prisma.photo.available(),
-            orderBy: {
-              createdAt: "desc",
-            },
-          },
-        },
-        orderBy: [
-          {
-            createdAt: "desc",
-          },
-          {
-            id: "desc",
-          },
-        ],
-        take: limit,
-      });
+      const tweets = await db.orm.public.Tweet.where({ userId })
+        .with(withAvailablePhotos)
+        .orderBy([(tweet) => tweet.createdAt.desc(), (tweet) => tweet.id.desc()])
+        .with(
+          (query) =>
+            cursorData && query.cursor({ createdAt: new Date(cursorData.createdAt), id: cursorData.lastTweetId }),
+        )
+        .limit(limit)
+        .all();
 
       const transformedTweets = transformTweets(tweets);
 
@@ -162,7 +144,8 @@ export const listArtistTweets = publicProcedure
     }
 
     // The same tweet can be saved by several public users; keep one copy per tweet id.
-    const page = await prisma.$queryRaw<Pick<Tweet, "id" | "userId" | "createdAt">[]>`
+    const page = await db.query(
+      db.raw.sql`
       SELECT id, "userId", "createdAt"
       FROM (
         SELECT DISTINCT ON (t.id) t.id, t.user_id AS "userId", t.created_at AS "createdAt"
@@ -177,23 +160,29 @@ export const listArtistTweets = publicProcedure
       ) artist_tweets
       ${
         cursorData
-          ? Prisma.sql`WHERE ("createdAt", id) < (${new Date(cursorData.createdAt)}, ${cursorData.lastTweetId})`
-          : Prisma.empty
+          ? db.raw
+              .sql`WHERE ("createdAt", id) < (${param(new Date(cursorData.createdAt), { codecId: "pg/timestamp-date@1" })}, ${cursorData.lastTweetId})`.returns(
+              "pg/bool@1",
+            )
+          : db.raw.sql``.returns("pg/bool@1")
       }
       ORDER BY "createdAt" DESC, id DESC
       LIMIT ${input.limit}
-    `;
+    `
+        .returnsRow({
+          id: db.sql.public.tweets.columns.id,
+          userId: db.sql.public.tweets.columns.user_id,
+          createdAt: db.sql.public.tweets.columns.created_at,
+        })
+        .build(),
+    );
 
-    const tweets = await prisma.tweet.findMany({
-      where: { OR: page.map((tweet) => ({ id: tweet.id, userId: tweet.userId })) },
-      include: {
-        photos: {
-          where: prisma.photo.available(),
-          orderBy: { createdAt: "desc" },
-        },
-      },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    });
+    const tweets = await db.orm.public.Tweet.where((tweet) =>
+      or(...page.map((row) => and(tweet.id.eq(row.id), tweet.userId.eq(row.userId)))),
+    )
+      .with(withAvailablePhotos)
+      .orderBy([(tweet) => tweet.createdAt.desc(), (tweet) => tweet.id.desc()])
+      .all();
 
     const lastTweet = page.at(-1);
 
@@ -209,13 +198,11 @@ export const listArtistTweets = publicProcedure
 export const deletePhoto = protectedProcedure
   .input(z.object({ photoId: z.string() }))
   .handler(async ({ input, context }) => {
-    const photo = await prisma.photo.findFirst({
-      where: {
-        id: input.photoId,
-        userId: context.databaseUserId,
-        deletedAt: null,
-      },
-    });
+    const photo = await db.orm.public.Photo.where({
+      id: input.photoId,
+      userId: context.databaseUserId,
+      deletedAt: null,
+    }).updateFirst({ deletedAt: new Date() });
 
     if (!photo) {
       throw new ORPCError("NOT_FOUND", {
@@ -223,16 +210,6 @@ export const deletePhoto = protectedProcedure
         status: 404,
       });
     }
-
-    await prisma.photo.update({
-      where: {
-        photoId: {
-          id: input.photoId,
-          userId: context.databaseUserId,
-        },
-      },
-      data: { deletedAt: new Date() },
-    });
 
     return { success: true };
   });

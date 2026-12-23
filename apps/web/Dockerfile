@@ -6,7 +6,7 @@ WORKDIR /code
 
 ENV NODE_ENV=production
 
-# For Prisma and build dependencies
+# For build dependencies
 RUN apk add --no-cache openssl zlib
 
 COPY package.json bun.lock ./
@@ -34,7 +34,7 @@ FROM alpine:3.24.4 AS runtime
 
 ENV NODE_ENV=production
 
-# Shared libraries for the executable (libstdc++, libgcc) and Prisma
+# Shared libraries for the executable (libstdc++, libgcc)
 COPY --from=base /usr/lib /usr/lib
 
 # No shell is needed at runtime; remove busybox to cut its CVEs

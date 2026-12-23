@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { cleanupTweetText, extractTweetId, prisma } from "@starlight/utils";
+import { cleanupTweetText, db, extractTweetId } from "@starlight/utils";
 import { Option, Schema } from "effect";
 import { Composer, GrammyError, InlineKeyboard, InputFile } from "grammy";
 import env from "@/env";
@@ -119,10 +119,9 @@ async function sendExistingVideoIfExists(
   sourceUrl: string | undefined,
   messageThreadId?: number,
 ): Promise<boolean> {
-  const existingVideo = await prisma.video.findFirst({
-    where: { tweetId },
-    orderBy: { createdAt: "desc" },
-  });
+  const existingVideo = await db.orm.public.Video.where({ tweetId })
+    .orderBy((video) => video.createdAt.desc())
+    .first();
 
   if (!existingVideo) {
     return false;
@@ -389,17 +388,15 @@ async function sendDownloadedVideo(params: {
     message_thread_id: params.messageThreadId,
   });
 
-  await prisma.video.create({
-    data: {
-      id: params.videoId,
-      userId: params.ctx.user!.id,
-      tweetId: params.tweetId,
-      tweetText: params.tweetText,
-      telegramFileId: sentMessage.video.file_id,
-      telegramFileUniqueId: sentMessage.video.file_unique_id,
-      width: sentMessage.video.width,
-      height: sentMessage.video.height,
-    },
+  await db.orm.public.Video.create({
+    id: params.videoId,
+    userId: params.ctx.user!.id,
+    tweetId: params.tweetId,
+    tweetText: params.tweetText,
+    telegramFileId: sentMessage.video.file_id,
+    telegramFileUniqueId: sentMessage.video.file_unique_id,
+    width: sentMessage.video.width,
+    height: sentMessage.video.height,
   });
 }
 
@@ -612,9 +609,7 @@ whitelistedChats.callbackQuery(
 
     await ctx.answerCallbackQuery();
 
-    const video = await prisma.video.findUnique({
-      where: { id: videoId },
-    });
+    const video = await db.orm.public.Video.where({ id: videoId }).first();
 
     if (!video) {
       return;
@@ -656,10 +651,7 @@ whitelistedChats.callbackQuery(
         .join("\n\n");
 
       if (tweetText && tweetText !== video.tweetText) {
-        await prisma.video.update({
-          where: { id: video.id },
-          data: { tweetText },
-        });
+        await db.orm.public.Video.where({ id: video.id }).updateFirst({ tweetText });
       }
 
       const updated = await editToRenderedTweetCard({
@@ -714,9 +706,7 @@ whitelistedChats.callbackQuery(/^video:theme:(?<videoId>[^:]+):(?<theme>light|da
 
   await ctx.answerCallbackQuery({ text: `Switching to ${theme} theme...` });
 
-  const video = await prisma.video.findUnique({
-    where: { id: videoId },
-  });
+  const video = await db.orm.public.Video.where({ id: videoId }).first();
 
   if (!video) {
     return;
@@ -744,10 +734,9 @@ whitelistedChats.callbackQuery(/^video:theme:(?<videoId>[^:]+):(?<theme>light|da
 privateChat.on(":video", async (ctx) => {
   const fileUniqueId = ctx.msg.video.file_unique_id;
 
-  const video = await prisma.video.findFirst({
-    where: { telegramFileUniqueId: fileUniqueId },
-    orderBy: { createdAt: "desc" },
-  });
+  const video = await db.orm.public.Video.where({ telegramFileUniqueId: fileUniqueId })
+    .orderBy((row) => row.createdAt.desc())
+    .first();
 
   if (!video) {
     await ctx.reply("Can't find a source, sorry.");
@@ -782,14 +771,9 @@ whitelistedChats
       ctx.msg.reply_to_message!.video ??
       ctx.msg.reply_to_message!.rich_message?.blocks.find((block) => block.type === "video")?.video;
 
-    const video = await prisma.video.findFirst({
-      where: {
-        telegramFileUniqueId: repliedVideo!.file_unique_id,
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-    });
+    const video = await db.orm.public.Video.where({ telegramFileUniqueId: repliedVideo!.file_unique_id })
+      .orderBy((row) => row.createdAt.desc())
+      .first();
 
     if (!video) {
       await ctx.reply("No source found, sorry.");

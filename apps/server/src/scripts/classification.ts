@@ -1,4 +1,4 @@
-import { Prisma, prisma } from "@starlight/utils";
+import { db } from "@starlight/utils";
 import { logger } from "@/logger";
 import { classificationQueue, classificationWorker } from "@/queue/classification";
 import { embeddingsQueue, embeddingsWorker } from "@/queue/embeddings";
@@ -27,7 +27,9 @@ const ALL_PICTURES = process.env.ALL_PICTURES === "1";
 const { TAGGER } = process.env;
 
 const otherTagger =
-  TAGGER === undefined ? Prisma.empty : Prisma.sql`OR classification ->> 'tagger' IS DISTINCT FROM ${TAGGER}`;
+  TAGGER === undefined
+    ? db.raw.sql``.returns("pg/bool@1")
+    : db.raw.sql`OR classification ->> 'tagger' IS DISTINCT FROM ${TAGGER}`.returns("pg/bool@1");
 
 // Jobs without a priority run before prioritized ones in BullMQ.
 const BACKFILL_PRIORITY = 10;
@@ -50,12 +52,13 @@ async function main() {
   }
 
   const photos = ALL_PICTURES
-    ? await prisma.photo.findMany({
-        where: { deletedAt: null, s3Path: { not: null } },
-        select: { id: true, userId: true },
-        orderBy: { id: "asc" },
-      })
-    : await prisma.$queryRaw<{ id: string; userId: string }[]>`
+    ? await db.orm.public.Photo.where({ deletedAt: null })
+        .where((photo) => photo.s3Path.isNotNull())
+        .select("id", "userId")
+        .orderBy((photo) => photo.id.asc())
+        .all()
+    : await db.query(
+        db.raw.sql`
 			SELECT id, user_id as "userId"
 			FROM photos
 			WHERE deleted_at IS NULL
@@ -69,7 +72,10 @@ async function main() {
 			    ${otherTagger}
 			  )
 			ORDER BY id ASC
-		`;
+		`
+          .returnsRow({ id: db.sql.public.photos.columns.id, userId: db.sql.public.photos.columns.user_id })
+          .build(),
+      );
 
   logger.info({ count: photos.length }, "Fetched all photos to enqueue");
 
@@ -118,7 +124,7 @@ try {
   await Promise.all([classificationQueue.close(), embeddingsQueue.close()]).catch((cause: unknown) => {
     logger.error({ error: cause }, "Failed to close queue clients");
   });
-  await prisma.$disconnect().catch((cause: unknown) => {
+  await db.close().catch((cause: unknown) => {
     logger.error({ error: cause }, "Failed to disconnect from database");
   });
   await redis.quit().catch((cause: unknown) => {

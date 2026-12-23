@@ -1,4 +1,4 @@
-import { prisma, toUniqueId } from "@starlight/utils";
+import { db, toUniqueId } from "@starlight/utils";
 import type { NextFunction } from "grammy";
 import { s3 } from "@/storage";
 import type { Context } from "@/types";
@@ -12,12 +12,10 @@ export async function attachUser(ctx: Context, next: NextFunction) {
     return;
   }
 
-  const user = await prisma.user.upsert({
-    where: {
-      telegramId: ctx.from.id,
-    },
+  const user = await db.orm.public.User.upsert({
+    conflictOn: ["telegramId"],
     create: {
-      telegramId: ctx.from.id,
+      telegramId: BigInt(ctx.from.id),
       username: ctx.from.username,
       firstName: ctx.from.first_name,
       lastName: ctx.from.last_name,
@@ -42,14 +40,9 @@ export async function attachChat(ctx: Context, next: NextFunction) {
     return;
   }
 
-  const existingChat = await prisma.chat.findUnique({
-    where: {
-      id: ctx.chat.id,
-    },
-    select: {
-      id: true,
-    },
-  });
+  const existingChat = await db.orm.public.Chat.where({ id: BigInt(ctx.chat.id) })
+    .select("id")
+    .first();
 
   let chatPhotoData: {
     photoThumbnail?: string;
@@ -84,12 +77,9 @@ export async function attachChat(ctx: Context, next: NextFunction) {
     }
   }
 
-  const chat = await prisma.chat.upsert({
-    where: {
-      id: ctx.chat.id,
-    },
+  const chat = await db.orm.public.Chat.upsert({
     create: {
-      id: ctx.chat.id,
+      id: BigInt(ctx.chat.id),
       title: ctx.chat.title,
       username: ctx.chat.username,
       ...chatPhotoData,
@@ -118,14 +108,7 @@ export async function attachChatMember(ctx: Context, next: NextFunction) {
   const chatId = BigInt(ctx.chat.id);
 
   try {
-    const existingMember = await prisma.chatMember.findUnique({
-      where: {
-        chatId_userId: {
-          chatId,
-          userId: ctx.user!.id,
-        },
-      },
-    });
+    const existingMember = await db.orm.public.ChatMember.where({ chatId, userId: ctx.user!.id }).first();
 
     if (existingMember) {
       ctx.userChatMember = existingMember;
@@ -134,13 +117,7 @@ export async function attachChatMember(ctx: Context, next: NextFunction) {
     if (!existingMember) {
       const telegramMember = await ctx.api.getChatMember(ctx.chat.id, ctx.from!.id);
 
-      ctx.userChatMember = await prisma.chatMember.upsert({
-        where: {
-          chatId_userId: {
-            chatId,
-            userId: ctx.user!.id,
-          },
-        },
+      ctx.userChatMember = await db.orm.public.ChatMember.upsert({
         create: {
           chatId,
           userId: ctx.user!.id,

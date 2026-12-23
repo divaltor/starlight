@@ -75,7 +75,8 @@ Services follow the namespace-wrapped module anatomy in `.agents/skills/effect/S
 - Run `lint` command to check for linting errors, then run `typecheck` for type errors. DON'T use bare `tsc` from the repo root and DON'T run `format` — it's triggered automatically by other pipelines.
 - `bun fmt` formats and `bun lint` lints in scripts and the pre-commit hook; they read `.oxfmtrc.jsonc` and `oxlint.config.ts`. `oxfmt`, `oxlint` and `oxlint-tsgolint` stay installed only for editor LSP support and the config's imports, so don't call them from scripts or hooks. The root `lint` script shadows the built-in command, so call it as `bun lint --no-script`.
 - ALWAYS use scripts from package.json to create and apply migrations via Prisma. Never write migration files manually.
-- Never hand-edit `packages/utils/src/generated/prisma`; regenerate with `bun run db:generate`.
+- `packages/utils/prisma/schema.prisma` is the contract source. Never hand-edit `packages/utils/src/prisma/contract.*`; regenerate with `bun run db:generate` and commit the result.
+- Create a migration with `bun run db:plan`, review it, then apply it with `bun run db:migrate`.
 - Follow conventional commits: `type(scope): summary` with types `feat`, `fix`, `docs`, `chore`, `refactor`, `test`.
 - Scopes are optional; use the affected app or package, for example `web`, `server`, `starlight`, `utils`.
 - Production runs on Dokploy, which auto-deploys every push to `main`; pushing to `main` is deploying.

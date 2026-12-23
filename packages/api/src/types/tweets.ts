@@ -1,13 +1,13 @@
 export interface SearchResult {
   photo_id: string;
   original_url: string;
-  s3_path: string;
-  username: string;
+  s3_path: string | null;
+  username: string | null;
   tweet_id: string;
   tweet_created_at: Date;
   is_nsfw: boolean;
-  height: number;
-  width: number;
+  height: number | null;
+  width: number | null;
   final_score: number;
 }
 

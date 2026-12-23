@@ -1,15 +1,27 @@
 import { ORPCError } from "@orpc/client";
-import { Prisma, prisma } from "@starlight/utils";
+import { db, param } from "@starlight/utils";
 import { z } from "zod";
 import { publicProcedure } from "..";
 import { maybeAuthProcedure } from "../middlewares/auth";
 import { resolveQueryEmbedding } from "../services/embedding-cache";
-import type { SearchResult } from "../types/tweets";
 import { Cursor, SearchCursorPayloadSchema } from "../utils/cursor";
 import type { SearchCursorPayload } from "../utils/cursor";
 import { paginateSearchResults } from "../utils/search-pagination";
 import { SearchRanking } from "../utils/search-ranking";
 import { transformSearchResults } from "../utils/transformations";
+
+const searchResultRow = {
+  photo_id: db.sql.public.photos.columns.id,
+  height: db.sql.public.photos.columns.height,
+  width: db.sql.public.photos.columns.width,
+  original_url: db.sql.public.photos.columns.original_url,
+  s3_path: db.sql.public.photos.columns.s3_path,
+  username: db.sql.public.tweets.columns.username,
+  tweet_created_at: db.sql.public.tweets.columns.created_at,
+  tweet_id: db.sql.public.tweets.columns.id,
+  is_nsfw: "pg/bool@1",
+  final_score: "pg/float8@1",
+} as const;
 
 export const searchImages = maybeAuthProcedure
   .input(
@@ -39,10 +51,9 @@ export const searchImages = maybeAuthProcedure
     let databaseUserId: string | null = null;
 
     if (ownOnly && user) {
-      const dbUser = await prisma.user.findUnique({
-        where: { telegramId: user.id },
-        select: { id: true },
-      });
+      const dbUser = await db.orm.public.User.where({ telegramId: BigInt(user.id) })
+        .select("id")
+        .first();
 
       if (!dbUser) {
         throw new ORPCError("NOT_FOUND", {
@@ -84,33 +95,37 @@ export const searchImages = maybeAuthProcedure
     // Public user IDs are passed as a literal list: an `IN (SELECT ...)` semi-join makes the planner
     // expect ~2% of photos instead of nearly all, so it skips the HNSW indexes for an exact scan.
     const publicUsers =
-      databaseUserId === null ? await prisma.user.findMany({ where: { isPublic: true }, select: { id: true } }) : [];
+      databaseUserId === null ? await db.orm.public.User.where({ isPublic: true }).select("id").all() : [];
 
     const userFilter =
       databaseUserId === null
-        ? Prisma.sql`p.user_id = ANY(${publicUsers.map((publicUser) => publicUser.id)}::uuid[])`
-        : Prisma.sql`p.user_id = ${databaseUserId}`;
+        ? db.raw.sql`p.user_id = ANY(${param(
+            publicUsers.map((publicUser) => publicUser.id),
+            { codecId: "pg/text@1" },
+          )}::uuid[])`.returns("pg/bool@1")
+        : db.raw.sql`p.user_id = ${databaseUserId}::uuid`.returns("pg/bool@1");
 
-    const baseFilter = Prisma.sql`
+    const baseFilter = db.raw.sql`
 			p.deleted_at IS NULL
 			AND p.s3_path IS NOT NULL
 			AND p.classification IS NOT NULL
 			AND p.image_vec IS NOT NULL
 			AND p.tag_vec IS NOT NULL
 			AND ${userFilter}
-		`;
+		`.returns("pg/bool@1");
 
     const paginationClause = cursorData
-      ? Prisma.sql`WHERE (
+      ? db.raw.sql`WHERE (
 				final_score < ${cursorData.lastScore}
 				OR (final_score = ${cursorData.lastScore} AND tweet_id < ${cursorData.lastTweetId})
-			)`
-      : Prisma.empty;
+			)`.returns("pg/bool@1")
+      : db.raw.sql``.returns("pg/bool@1");
 
-    const images = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`;
+    const images = await db.transaction(async (tx) => {
+      await tx.execute(tx.raw.sql`SET LOCAL hnsw.iterative_scan = 'relaxed_order'`.affectedCount().build());
 
-      return await tx.$queryRaw<SearchResult[]>(Prisma.sql`
+      return await tx.query(
+        tx.raw.sql`
 			WITH image_candidates AS (
 				SELECT p.id, p.user_id
 				FROM photos p
@@ -240,7 +255,10 @@ export const searchImages = maybeAuthProcedure
 			JOIN photos p ON p.tweet_id = paged_posts.tweet_id AND p.user_id = paged_posts.user_id
 			WHERE p.deleted_at IS NULL AND p.s3_path IS NOT NULL
 			ORDER BY paged_posts.final_score DESC NULLS LAST, paged_posts.tweet_id DESC, p.created_at DESC, p.id DESC
-		`);
+		`
+          .returnsRow(searchResultRow)
+          .build(),
+      );
     });
 
     const page = paginateSearchResults(images, limit);
@@ -264,7 +282,8 @@ export const searchImages = maybeAuthProcedure
 
 export const searchArtists = publicProcedure.input(z.object({ query: z.string().trim().min(1).max(32) })).handler(
   async ({ input }) =>
-    await prisma.$queryRaw<{ username: string; artCount: number }[]>`
+    await db.query(
+      db.raw.sql`
         SELECT t.username, COUNT(DISTINCT t.id)::int AS "artCount"
         FROM tweets t
         JOIN users u ON u.id = t.user_id AND u.is_public
@@ -276,14 +295,18 @@ export const searchArtists = publicProcedure.input(z.object({ query: z.string().
         GROUP BY t.username
         ORDER BY lower(t.username) = lower(${input.query}) DESC, "artCount" DESC, t.username
         LIMIT 8
-      `,
+      `
+        .returnsRow({ username: "pg/text@1", artCount: "pg/int4@1" })
+        .build(),
+    ),
 );
 
 export const randomImages = publicProcedure.handler(async ({ context }) => {
   // Rank on narrow tuples so window sorts stay in memory; display columns are
   // joined back only for the surviving top500. Decay math must stay float8 —
   // EXTRACT() yields numeric and EXP/LN on numeric is ~100ms slower at this scale.
-  const images = await prisma.$queryRaw<SearchResult[]>`
+  const images = await db.query(
+    db.raw.sql`
 		WITH core AS (
 			SELECT
 				p.id AS photo_id,
@@ -336,7 +359,10 @@ export const randomImages = publicProcedure.handler(async ({ context }) => {
 		JOIN photos p ON p.id = z.photo_id AND p.user_id = z.user_id
 		ORDER BY RANDOM()
 		LIMIT 30
-	`;
+	`
+      .returnsRow(searchResultRow)
+      .build(),
+  );
 
   return transformSearchResults(images, context.config.baseCdnUrl);
 });

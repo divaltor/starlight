@@ -14,6 +14,8 @@
     "**/src-tauri/**",
     "**/.nuxt/**",
     "**/generated/**",
+    "packages/utils/src/prisma/contract.*",
+    "packages/utils/prisma/migrations/**",
     "**/node_modules/**",
     "**/.git/**",
     "**/*.css",

@@ -1,6 +1,5 @@
-import { PrismaPg } from "@prisma/adapter-pg";
 import { expect, test } from "bun:test";
-import { PrismaClient } from "@starlight/utils/generated/prisma/client";
+import { createDatabaseClient } from "@starlight/utils/prisma/client";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { Hindsight } from "@/memory/hindsight";
 import { HindsightRetention } from "@/memory/hindsight-retention";
@@ -13,7 +12,7 @@ const databaseUrl = process.env.DATABASE_URL ?? "";
 // days on edits, keeping quiet forum topics coherent even across wide message-ID gaps while
 // avoiding O(N^2) full-history replacement and DB OOM.
 test.skipIf(!databaseUrl)("test_retains_only_affected_days_when_new_messages_and_edits_arrive", async () => {
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+  const client = createDatabaseClient(databaseUrl);
   const assistantId = 8_100_000_001n;
   const chatId = -8_100_000_001n;
   const ownerKey = `conversation:${assistantId}:${chatId}:0`;
@@ -35,53 +34,49 @@ test.skipIf(!databaseUrl)("test_retains_only_affected_days_when_new_messages_and
   );
 
   try {
-    await client.chat.create({ data: { id: chatId } });
+    await client.orm.public.Chat.create({ id: chatId });
 
-    const namespace = await client.memoryNamespace.create({
-      data: { chatId, kind: "chat", ownerKey, threadKey: 0 },
-    });
+    const namespace = await client.orm.public.MemoryNamespace.create({ chatId, kind: "chat", ownerKey, threadKey: 0 });
 
     // Wide messageId gap (10 -> 5011) on the same UTC day simulates a quiet forum topic.
-    await client.memoryObservation.createMany({
-      data: [
-        {
-          content: {
-            author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
-            forwarded: false,
-            messageId: 10,
-            repliedText: null,
-            reply: null,
-            text: "Use Redis",
-            timestamp: "2026-08-28T08:00:00.000Z",
-          },
-          kind: "fact",
-          namespaceId: namespace.id,
-          sourceChatId: chatId,
-          sourceMessageId: 10,
-          sourceRevision: 0,
-          sourceThreadKey: 0,
-          visibility: "sameChat",
+    await client.orm.public.MemoryObservation.createAndCount([
+      {
+        content: {
+          author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
+          forwarded: false,
+          messageId: 10,
+          repliedText: null,
+          reply: null,
+          text: "Use Redis",
+          timestamp: "2026-08-28T08:00:00.000Z",
         },
-        {
-          content: {
-            author: { firstName: "Bob", isBot: false, lastName: null, username: "bob" },
-            forwarded: false,
-            messageId: 5011,
-            repliedText: "Use Redis",
-            reply: { messageId: 10 },
-            text: "Agreed",
-            timestamp: "2026-08-28T16:01:00.000Z",
-          },
-          kind: "fact",
-          namespaceId: namespace.id,
-          sourceChatId: chatId,
-          sourceMessageId: 5011,
-          sourceRevision: 0,
-          sourceThreadKey: 0,
-          visibility: "sameChat",
+        kind: "fact",
+        namespaceId: namespace.id,
+        sourceChatId: chatId,
+        sourceMessageId: 10,
+        sourceRevision: 0,
+        sourceThreadKey: 0,
+        visibility: "sameChat",
+      },
+      {
+        content: {
+          author: { firstName: "Bob", isBot: false, lastName: null, username: "bob" },
+          forwarded: false,
+          messageId: 5011,
+          repliedText: "Use Redis",
+          reply: { messageId: 10 },
+          text: "Agreed",
+          timestamp: "2026-08-28T16:01:00.000Z",
         },
-      ],
-    });
+        kind: "fact",
+        namespaceId: namespace.id,
+        sourceChatId: chatId,
+        sourceMessageId: 5011,
+        sourceRevision: 0,
+        sourceThreadKey: 0,
+        visibility: "sameChat",
+      },
+    ]);
 
     await runtime.runPromise(
       Effect.gen(function* retainConversation() {
@@ -90,25 +85,23 @@ test.skipIf(!databaseUrl)("test_retains_only_affected_days_when_new_messages_and
       }),
     );
 
-    await client.memoryObservation.create({
-      data: {
-        content: {
-          author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
-          forwarded: true,
-          messageId: 5020,
-          repliedText: null,
-          reply: null,
-          text: "Forwarded news alert",
-          timestamp: "2026-08-29T09:00:00.000Z",
-        },
-        kind: "fact",
-        namespaceId: namespace.id,
-        sourceChatId: chatId,
-        sourceMessageId: 5020,
-        sourceRevision: 0,
-        sourceThreadKey: 0,
-        visibility: "sameChat",
+    await client.orm.public.MemoryObservation.create({
+      content: {
+        author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
+        forwarded: true,
+        messageId: 5020,
+        repliedText: null,
+        reply: null,
+        text: "Forwarded news alert",
+        timestamp: "2026-08-29T09:00:00.000Z",
       },
+      kind: "fact",
+      namespaceId: namespace.id,
+      sourceChatId: chatId,
+      sourceMessageId: 5020,
+      sourceRevision: 0,
+      sourceThreadKey: 0,
+      visibility: "sameChat",
     });
     await runtime.runPromise(
       Effect.gen(function* retainSecondDay() {
@@ -117,25 +110,23 @@ test.skipIf(!databaseUrl)("test_retains_only_affected_days_when_new_messages_and
       }),
     );
 
-    await client.memoryObservation.create({
-      data: {
-        content: {
-          author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
-          forwarded: false,
-          messageId: 10,
-          repliedText: null,
-          reply: null,
-          text: "Use Postgres, not Redis",
-          timestamp: "2026-08-28T08:00:00.000Z",
-        },
-        kind: "correction",
-        namespaceId: namespace.id,
-        sourceChatId: chatId,
-        sourceMessageId: 10,
-        sourceRevision: 1_756_368_120,
-        sourceThreadKey: 0,
-        visibility: "sameChat",
+    await client.orm.public.MemoryObservation.create({
+      content: {
+        author: { firstName: "Alice", isBot: false, lastName: null, username: "alice" },
+        forwarded: false,
+        messageId: 10,
+        repliedText: null,
+        reply: null,
+        text: "Use Postgres, not Redis",
+        timestamp: "2026-08-28T08:00:00.000Z",
       },
+      kind: "correction",
+      namespaceId: namespace.id,
+      sourceChatId: chatId,
+      sourceMessageId: 10,
+      sourceRevision: 1_756_368_120,
+      sourceThreadKey: 0,
+      visibility: "sameChat",
     });
     await runtime.runPromise(
       Effect.gen(function* replaceEditedDay() {
@@ -161,14 +152,14 @@ test.skipIf(!databaseUrl)("test_retains_only_affected_days_when_new_messages_and
     );
   } finally {
     await runtime.dispose();
-    await client.memoryNamespace.deleteMany({ where: { ownerKey } });
-    await client.chat.deleteMany({ where: { id: chatId } });
-    await client.$disconnect();
+    await client.orm.public.MemoryNamespace.where({ ownerKey }).deleteAndCount();
+    await client.orm.public.Chat.where({ id: chatId }).deleteAndCount();
+    await client.close();
   }
 });
 
 test.skipIf(!databaseUrl)("test_retains_every_recording_when_transactions_overlap", async () => {
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+  const client = createDatabaseClient(databaseUrl);
   const key = { assistantId: 8_100_000_002n, chatId: -8_100_000_002n, threadKey: 0 };
   const ownerKey = `conversation:${key.assistantId}:${key.chatId}:0`;
   const firstInserted = Promise.withResolvers<undefined>();
@@ -191,7 +182,10 @@ test.skipIf(!databaseUrl)("test_retains_every_recording_when_transactions_overla
             const index = transactions;
 
             if (index === 2) {
-              const processes = await transaction.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+              const processes = await transaction.query(
+                transaction.raw.sql`SELECT pg_backend_pid() AS pid`.returnsRow({ pid: "pg/int4@1" }).build(),
+              );
+
               secondStarted.resolve(processes[0]!.pid);
             }
 
@@ -223,10 +217,13 @@ test.skipIf(!databaseUrl)("test_retains_every_recording_when_transactions_overla
   );
 
   try {
-    await client.chat.create({ data: { id: key.chatId } });
+    await client.orm.public.Chat.create({ id: key.chatId });
 
-    const namespace = await client.memoryNamespace.create({
-      data: { chatId: key.chatId, kind: "chat", ownerKey, threadKey: 0 },
+    const namespace = await client.orm.public.MemoryNamespace.create({
+      chatId: key.chatId,
+      kind: "chat",
+      ownerKey,
+      threadKey: 0,
     });
 
     const memory = await runtime.runPromise(Memory.Service);
@@ -263,10 +260,14 @@ test.skipIf(!databaseUrl)("test_retains_every_recording_when_transactions_overla
 
     // Wait for the second writer to commit or block behind the first, without a timing assumption.
     while (true) {
-      const processes = await client.$queryRaw<{ settled: boolean }[]>`
+      const processes = await client.query(
+        client.raw.sql`
         SELECT state = 'idle' OR cardinality(pg_blocking_pids(pid)) > 0 AS settled
         FROM pg_stat_activity WHERE pid = ${secondPid}
-      `;
+      `
+          .returnsRow({ settled: "pg/bool@1" })
+          .build(),
+      );
 
       if (processes[0]!.settled) break;
     }
@@ -278,19 +279,18 @@ test.skipIf(!databaseUrl)("test_retains_every_recording_when_transactions_overla
 
     expect(retained.at(-1)!.items[0]!.content).toContain("Use Postgres");
     expect(retained.at(-1)!.items[0]!.content).toContain("Deploy on Friday");
-    const stored = await client.memoryNamespace.findUniqueOrThrow({ where: { id: namespace.id } });
+    const stored = await client.orm.public.MemoryNamespace.where({ id: namespace.id }).firstOrThrow();
 
-    const observations = await client.memoryObservation.findMany({
-      where: { namespaceId: namespace.id },
-      orderBy: { id: "asc" },
-    });
+    const observations = await client.orm.public.MemoryObservation.where({ namespaceId: namespace.id })
+      .orderBy((observation) => observation.id.asc())
+      .all();
 
     expect(stored.retentionWatermark).toBe(observations.at(-1)!.id);
   } finally {
     releaseFirst.resolve(undefined);
     await Promise.allSettled(recordings);
     await runtime.dispose();
-    await client.chat.deleteMany({ where: { id: key.chatId } });
-    await client.$disconnect();
+    await client.orm.public.Chat.where({ id: key.chatId }).deleteAndCount();
+    await client.close();
   }
 });

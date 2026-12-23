@@ -1,5 +1,5 @@
 import { EmbeddingsService } from "@starlight/api/services/embeddings";
-import { DbNull, Prisma, prisma } from "@starlight/utils";
+import { db, photoUrl } from "@starlight/utils";
 import { Queue, Worker } from "bullmq";
 import { Schema } from "effect";
 import env from "@/env";
@@ -7,6 +7,11 @@ import { logger } from "@/logger";
 import { PhotoJobData } from "@/queue/photo-job";
 import { runtime } from "@/services/runtime";
 import { redis } from "@/storage";
+
+const TaggedClassification = Schema.Struct({
+  characters: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  tags: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+});
 
 export const embeddingsQueue = new Queue<PhotoJobData>("embeddings", {
   connection: redis,
@@ -45,16 +50,10 @@ export const embeddingsWorker = new Worker<PhotoJobData>(
 
     logger.info({ photoId, userId, requestId }, "Generating photo embeddings");
 
-    const photo = await prisma.photo.findUnique({
-      where: {
-        photoId: { id: photoId, userId },
-        classification: { not: DbNull },
-      },
-      select: {
-        s3Url: true,
-        classification: true,
-      },
-    });
+    const photo = await db.orm.public.Photo.where({ id: photoId, userId })
+      .where((row) => row.classification.isNotNull())
+      .select("s3Path", "classification")
+      .first();
 
     if (!photo) {
       logger.error({ photoId, userId, requestId }, "Photo not found");
@@ -62,17 +61,20 @@ export const embeddingsWorker = new Worker<PhotoJobData>(
       return;
     }
 
-    if (photo.s3Url === undefined || photo.s3Url === "") {
+    const imageUrl = photoUrl(photo);
+
+    if (imageUrl === undefined) {
       logger.warn({ photoId, userId, requestId }, "Photo is missing an S3 URL");
       throw new Error("Photo has no URL for embeddings");
     }
 
-    const characters = photo.classification?.characters ?? [];
-    const tags = photo.classification?.tags ?? [];
+    const classification = Schema.decodeUnknownSync(TaggedClassification)(photo.classification);
+    const characters = classification.characters ?? [];
+    const tags = classification.tags ?? [];
 
     const result = await runtime.runPromise(
       EmbeddingsService.Service.use((s) =>
-        s.generate(photo.s3Url!, characters.length === 0 ? [...tags] : [...characters, ...tags], requestId),
+        s.generate(imageUrl, characters.length === 0 ? [...tags] : [...characters, ...tags], requestId),
       ),
     );
 
@@ -84,8 +86,11 @@ export const embeddingsWorker = new Worker<PhotoJobData>(
     const textVecStr = `[${result.text.join(",")}]`;
     const imageVecStr = `[${(result.image ?? []).join(",")}]`;
 
-    await prisma.$executeRaw(
-      Prisma.sql`UPDATE photos SET tag_vec = ${textVecStr}::vector, image_vec = ${imageVecStr}::vector WHERE id = ${photoId} AND user_id = ${userId}`,
+    await db.execute(
+      db.raw
+        .sql`UPDATE photos SET tag_vec = ${textVecStr}::vector, image_vec = ${imageVecStr}::vector WHERE id = ${photoId} AND user_id = ${userId}::uuid`
+        .affectedCount()
+        .build(),
     );
 
     logger.info({ photoId, userId, requestId }, "Photo embeddings generated");

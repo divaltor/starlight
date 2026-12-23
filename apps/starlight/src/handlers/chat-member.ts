@@ -61,8 +61,7 @@ groupChat
         const photoThumbnail = photos?.thumbnail.availability === "stored" ? photos.thumbnail.s3Key : undefined;
         yield* database.query(
           async (client) =>
-            await client.chat.upsert({
-              where: { id: BigInt(ctx.chat.id) },
+            await client.orm.public.Chat.upsert({
               create: {
                 id: BigInt(ctx.chat.id),
                 isPrivate: false,

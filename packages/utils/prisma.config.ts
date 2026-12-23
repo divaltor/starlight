@@ -1,16 +1,17 @@
-import path from "node:path";
 import dotenv from "dotenv";
-import { defineConfig } from "prisma/config";
+import { defineConfig, postgres17, postgresDriver, prisma7Schema } from "@prisma/orm-postgres/config";
+import { definePrismaConfig } from "prisma/config";
 
 dotenv.config({
   path: [".env", "../../apps/server/.env", "../../apps/starlight/.env"],
   quiet: true,
 });
 
-export default defineConfig({
-  schema: path.join("prisma", "schema.prisma"),
-  datasource: {
-    // Fallback keeps generate working in build stages that have no DATABASE_URL
-    url: process.env.DATABASE_URL ?? "postgresql://prisma:prisma@localhost:5432/prisma",
-  },
+export default definePrismaConfig({
+  orm: defineConfig({
+    contract: prisma7Schema("prisma/schema.prisma", { requiredCapabilities: [...postgres17, ...postgresDriver] }),
+    output: "src/prisma",
+    migrations: { dir: "prisma/migrations" },
+    db: { connection: process.env.DATABASE_URL },
+  }),
 });

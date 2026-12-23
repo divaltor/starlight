@@ -2,8 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Storage } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@starlight/utils/generated/prisma/client";
+import { createDatabaseClient } from "@starlight/utils/prisma/client";
 import { Effect, Fiber, Layer, Schedule } from "effect";
 import { TestClock } from "effect/testing";
 import { ChatTools } from "@/ai/chat-tools";
@@ -44,23 +43,12 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
     return await Promise.resolve(storage);
   });
 
-  const baseClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: "postgresql://unused" }) });
-
-  const extendedClient = baseClient.$extends({
-    query: {
-      $executeRawUnsafe: async () => await Promise.resolve(0),
-      $queryRaw: async () => await Promise.resolve([]),
-      chat: { upsert: async () => await Promise.resolve({}) },
-      message: { upsert: async () => await Promise.resolve({}) },
-    },
+  const client = Object.assign(createDatabaseClient("postgresql://unused"), {
+    execute: async () => await Promise.resolve({ affectedRows: 0 }),
+    invalidated: false,
   });
 
-  const fixture = {};
-
-  const client = Object.assign(fixture, baseClient, extendedClient, {
-    $executeRawUnsafe: extendedClient.$executeRawUnsafe.bind(extendedClient),
-    $queryRaw: extendedClient.$queryRaw.bind(extendedClient),
-  });
+  Reflect.set(client.orm.public.Chat, "upsert", async () => await Promise.resolve({}));
 
   const key = { assistantId: 1, chatId: 42, threadKey: 0 };
 
@@ -254,6 +242,6 @@ test("test_admission_and_history_wait_for_recovery_but_fail_after_five_minutes",
     open.mockRestore();
     close.mockRestore();
     await originalClose(BACKGROUND_CONTEXT);
-    await baseClient.$disconnect();
+    await client.close();
   }
 });

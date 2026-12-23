@@ -1,4 +1,4 @@
-import { prisma } from "@starlight/utils";
+import { db } from "@starlight/utils";
 import { logger } from "@/logger";
 import { embeddingsQueue, embeddingsWorker } from "@/queue/embeddings";
 import { redis } from "@/storage";
@@ -32,7 +32,8 @@ async function main() {
     logger.info("Embeddings queue drained");
   }
 
-  const photos = await prisma.$queryRaw<{ id: string; userId: string }[]>`
+  const photos = await db.query(
+    db.raw.sql`
 		SELECT id, user_id as "userId"
 		FROM photos
 		WHERE deleted_at IS NULL
@@ -42,7 +43,10 @@ async function main() {
 			OR tag_vec IS NULL
 		  )
 		ORDER BY id ASC
-	`;
+	`
+      .returnsRow({ id: db.sql.public.photos.columns.id, userId: db.sql.public.photos.columns.user_id })
+      .build(),
+  );
 
   let enqueued = 0;
 
@@ -85,7 +89,7 @@ try {
   await embeddingsQueue.close().catch((cause: unknown) => {
     logger.error({ error: cause }, "Failed to close embeddings queue client");
   });
-  await prisma.$disconnect().catch((cause: unknown) => {
+  await db.close().catch((cause: unknown) => {
     logger.error({ error: cause }, "Failed to disconnect from database");
   });
   await redis.quit().catch((cause: unknown) => {
