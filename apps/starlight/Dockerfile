@@ -58,4 +58,4 @@ COPY --from=migrate /code /code
 # The AOT executable embeds the program, its dependencies and their native addons
 COPY --from=base /code/apps/starlight/dist/bot ./bot
 
-CMD ["/bin/sh", "-c", "bun run --cwd packages/utils db:deploy && exec ./bot"]
+CMD ["/bin/sh", "-c", "(cd packages/utils && bunx prisma db sign --no-advance-ref) && bun run --cwd packages/utils db:deploy && exec ./bot"]
