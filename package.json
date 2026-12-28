@@ -68,6 +68,9 @@
   "engines": {
     "bun": ">=1.5.0"
   },
+  "trustedDependencies": [
+    "@ast-grep/cli"
+  ],
   "patchedDependencies": {
     "@netzlabor/pi-durable-postgres@0.2.0": "patches/@netzlabor%2Fpi-durable-postgres@0.2.0.patch"
   }

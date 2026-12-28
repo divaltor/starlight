@@ -9,24 +9,19 @@ cd "$repo_root"
 
 export PATH="$HOME/.bun/bin:$PATH"
 
-echo "Installing Bun 1.4.5"
-if [[ "$(bun --version 2>/dev/null || true)" != "1.4.5" ]]; then
-  time curl -fsSL --connect-timeout 10 --max-time 60 https://bun.sh/install | bash -s -- bun-v1.4.5
+bun_version="$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"bun@\([^"]*\)".*/\1/p' package.json | head -n 1)"
+if [[ -z "$bun_version" ]]; then
+  echo "Failed to read Bun version from package.json packageManager" >&2
+  exit 1
 fi
-if ! grep -Fqx "# Starlight Bun" "$HOME/.bash_profile" 2>/dev/null; then
-  cat >> "$HOME/.bash_profile" <<'EOF'
 
-# Starlight Bun
-export BUN_INSTALL="$HOME/.bun"
-export PATH="$BUN_INSTALL/bin:$PATH"
-EOF
+echo "Installing Bun ${bun_version}"
+if [[ "$(bun --version 2>/dev/null || true)" != "$bun_version" ]]; then
+  time curl -fsSL --compressed --connect-timeout 10 --max-time 60 https://bun.sh/install | bash -s -- "bun-v${bun_version}"
 fi
 
 echo "Installing JavaScript dependencies"
 time bun install --frozen-lockfile
-
-echo "Generating the Prisma contract"
-time bun run db:generate
 
 echo "Ensuring lint swap space"
 # oxlint's JS-plugin arena reserves a ~4 GiB virtual memory region per
@@ -49,7 +44,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 echo "Installing uv 0.13.4"
 if [[ "$(uv --version 2>/dev/null || true)" != "uv 0.13.4"* ]]; then
-  time curl -fsSL --connect-timeout 10 --max-time 60 https://astral.sh/uv/0.13.4/install.sh | UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh
+  time curl -fsSL --compressed --connect-timeout 10 --max-time 60 https://astral.sh/uv/0.13.4/install.sh | UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh
 fi
 
 echo "Installing classification dependencies"
