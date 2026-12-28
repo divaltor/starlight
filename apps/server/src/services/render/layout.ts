@@ -1,5 +1,14 @@
 export const LAYOUT = {
   WIDTH: 550,
+  WIDE_WIDTH: 680,
+
+  // Logical height thresholds (x2 = physical pixels).
+  // 1280 logical = 2560 px (Telegram's full-screen `w` box ceiling).
+  TIER1_MAX_HEIGHT: 1280,
+  TIER2_TRIGGER_MAX_HEIGHT: 2100,
+  TIER2_MAX_HEIGHT: 1600,
+  PAGE_TARGET_HEIGHT: 688,
+  MAX_PAGINATED_PAGES: 6,
 
   PADDING: 24,
   AVATAR_SIZE: 48,

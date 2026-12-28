@@ -4,6 +4,7 @@ import { FetchHttpClient } from "effect/http";
 import type { LogLevel } from "effect/LogLevel";
 import env from "@/env";
 import { logger } from "@/logger";
+import { Telegraph } from "@/services/telegraph";
 import { TwitterApi } from "@/services/twitter-api";
 
 // Derived from Logger.formatStructured's output; effect does not export this structural type.
@@ -89,6 +90,7 @@ export const runtime = ManagedRuntime.make(
   Layer.mergeAll(
     loggingLayer,
     FetchHttpClient.layer,
+    Telegraph.defaultLayer,
     TwitterApi.defaultLayer,
     EmbeddingsService.defaultLayer({ apiToken: env.ML_API_TOKEN, baseUrl: env.ML_BASE_URL }),
   ),

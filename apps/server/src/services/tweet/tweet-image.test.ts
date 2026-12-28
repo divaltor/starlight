@@ -175,3 +175,78 @@ test.each([
     ),
   ).toBe(params.expected);
 });
+
+// Product rule: FxTwitter omits quote.quote on the first call, so prepareTweetData makes 1 bounded follow-up fetch
+// to hydrate Level 3 while capping depth at 3 levels and degrading gracefully if the follow-up fails.
+test("test_hydrates_level_3_nested_quote_and_strips_level_4", async () => {
+  const base = {
+    author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
+    created_at: "2026-12-28",
+    created_timestamp: 1_798_450_000,
+    likes: 0,
+    replies: 0,
+    retweets: 0,
+    url: "https://x.com/author/status/1",
+  };
+
+  const level4 = new FxEmbedTweet({ ...base, id: "400", text: "Level 4 (must be dropped)" });
+  const level3 = new FxEmbedTweet({ ...base, id: "300", quote: level4, text: "Level 3 setup" });
+  const level2Full = new FxEmbedTweet({ ...base, id: "200", quote: level3, text: "Level 2 middle" });
+  const level2Shallow = new FxEmbedTweet({ ...base, id: "200", quote: null, text: "Level 2 middle" });
+  const main = new FxEmbedTweet({ ...base, id: "100", quote: level2Shallow, text: "Level 1 punchline" });
+
+  const requestedIds: string[] = [];
+
+  const result = await Effect.runPromise(
+    prepareTweetData("100", main).pipe(
+      Effect.provideService(TwitterApi.Service, {
+        getTweet: () => Effect.succeed(null),
+        getFxTweet: (id) => {
+          requestedIds.push(id);
+
+          return Effect.succeed(id === "200" ? level2Full : null);
+        },
+      }),
+      Effect.provide(FetchHttpClient.layer),
+    ),
+  );
+
+  expect(requestedIds).toEqual(["200"]);
+  expect(result.text).toBe("Level 1 punchline");
+  expect(result.quote?.text).toBe("Level 2 middle");
+  expect(result.quote?.quote?.text).toBe("Level 3 setup");
+  expect(result.quote?.quote?.quote).toBeNull();
+});
+
+test("test_preserves_level_2_quote_when_level_3_follow_up_fetch_fails", async () => {
+  const base = {
+    author: { avatar_url: "", id: "1", name: "Author", screen_name: "author" },
+    created_at: "2026-12-28",
+    created_timestamp: 1_798_450_000,
+    likes: 0,
+    replies: 0,
+    retweets: 0,
+    url: "https://x.com/author/status/1",
+  };
+
+  const main = new FxEmbedTweet({
+    ...base,
+    id: "101",
+    quote: new FxEmbedTweet({ ...base, id: "201", quote: null, text: "Level 2 survives" }),
+    text: "Main survives",
+  });
+
+  const result = await Effect.runPromise(
+    prepareTweetData("101", main).pipe(
+      Effect.provideService(TwitterApi.Service, {
+        getTweet: () => Effect.succeed(null),
+        getFxTweet: () => Effect.fail(new TwitterApi.TwitterApiError({ message: "Deleted quoted tweet" })),
+      }),
+      Effect.provide(FetchHttpClient.layer),
+    ),
+  );
+
+  expect(result.text).toBe("Main survives");
+  expect(result.quote?.text).toBe("Level 2 survives");
+  expect(result.quote?.quote).toBeNull();
+});

@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { formatShortDate, formatTweetTimestamp, getTranslationLanguage, splitTextRuns } from "@/services/render/card";
+import {
+  collectTweetImageUrls,
+  formatShortDate,
+  formatTweetTimestamp,
+  getTranslationLanguage,
+  splitTextIntoPages,
+  splitTextRuns,
+} from "@/services/render/card";
 
 const language = (sourceLanguage: string) => ({ translation: { sourceLanguage } });
 
@@ -140,4 +147,67 @@ test("test_keeps_combining_mark_inside_hashtag_run", () => {
 
 test("test_includes_year_in_short_date_when_other_year", () => {
   expect(formatShortDate(new Date(2020, 0, 2, 8, 30))).toBe("8:30\u00A0AM · Jan\u00A02, 2020");
+});
+
+// Product rule: paginated long tweets must break cleanly at paragraph and sentence boundaries without losing text.
+test("test_splits_long_text_at_paragraph_and_sentence_boundaries", () => {
+  const paragraph = "First sentence ends here. Second sentence ends here.";
+  const raw = `@reply ${paragraph}\n\n${paragraph}\n\n${paragraph}`;
+  const pages = splitTextIntoPages(raw, { firstPageChars: 60, nextPageChars: 60 });
+
+  expect(pages).toEqual([paragraph, paragraph, paragraph]);
+
+  const singleLongParagraph = "Sentence one stays intact. Sentence two stays intact. Sentence three stays intact.";
+
+  const sentencePages = splitTextIntoPages(singleLongParagraph, { firstPageChars: 55, nextPageChars: 55 });
+
+  expect(sentencePages).toEqual([
+    "Sentence one stays intact. Sentence two stays intact.",
+    "Sentence three stays intact.",
+  ]);
+});
+
+// Product rule: Level 3 inner quotes render avatar + capped photo/media only, so unused Level 3 article/card covers
+// and Level 4 assets must not be prefetched or poison the S3 cache via failedUrls.
+test("test_collects_avatar_and_media_at_level_3_and_stops_before_level_4", () => {
+  const urls = collectTweetImageUrls({
+    authorAvatarUrl: "https://img/l1.jpg",
+    authorName: "L1",
+    authorUsername: "l1",
+    text: "Main",
+    quote: {
+      authorAvatarUrl: "https://img/l2.jpg",
+      authorName: "L2",
+      authorUsername: "l2",
+      media: { photos: [{ height: 100, url: "https://img/l2-photo.jpg", width: 100 }] },
+      text: "Quote",
+      quote: {
+        article: {
+          coverMedia: { height: 100, url: "https://img/l3-article.jpg", width: 200 },
+          previewText: "Preview",
+          title: "Article",
+        },
+        authorAvatarUrl: "https://img/l3.jpg",
+        authorName: "L3",
+        authorUsername: "l3",
+        media: { photos: [{ height: 100, url: "https://img/l3-photo.jpg", width: 100 }] },
+        text: "Inner quote",
+        quote: {
+          authorAvatarUrl: "https://img/l4.jpg",
+          authorName: "L4",
+          authorUsername: "l4",
+          media: { photos: [{ height: 100, url: "https://img/l4-photo.jpg", width: 100 }] },
+          text: "Too deep",
+        },
+      },
+    },
+  });
+
+  expect([...urls].toSorted()).toEqual([
+    "https://img/l1.jpg",
+    "https://img/l2-photo.jpg",
+    "https://img/l2.jpg",
+    "https://img/l3-photo.jpg",
+    "https://img/l3.jpg",
+  ]);
 });

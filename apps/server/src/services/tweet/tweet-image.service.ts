@@ -3,17 +3,27 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Option, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { findEmbeddableVideos, renderTweetImage, renderTweetVideoThemes, SCALE_FACTOR } from "@/services/render";
-import type { RenderResult, RenderVideoResult, TweetData } from "@/services/render";
+import {
+  findEmbeddableVideos,
+  renderTweetCards,
+  renderTweetImage,
+  renderTweetVideoThemes,
+  SCALE_FACTOR,
+} from "@/services/render";
+import type { RenderedTweetOutput, RenderResult, RenderVideoResult, TweetData } from "@/services/render";
 import { LAYOUT } from "@/services/render/layout";
 import type { FxEmbedMosaicPhoto, FxEmbedTweet, FxEmbedVideo } from "@/services/fxembed/types";
+import { Telegraph } from "@/services/telegraph";
 import { TwitterApi } from "@/services/twitter-api";
 import { downloadVideoFromUrl } from "@/services/video";
 import { s3 } from "@/storage";
 
 export type Theme = "light" | "dark";
 
+export type TweetCardsVariant = Theme | `${Theme}-no-chain`;
+
 export const TWEET_IMAGE_CACHE_PREFIX = "tweets/v4";
+const IMAGE_JPEG_CONTENT_TYPE = "image/jpeg";
 const TWEET_IMAGE_TRANSLATION_LANGUAGE = "en";
 const MOSAIC_METADATA_TIMEOUT_MS = 5000;
 const VIDEO_SLOT_WIDTH = (LAYOUT.WIDTH - LAYOUT.PADDING * 2) * SCALE_FACTOR;
@@ -27,6 +37,70 @@ const TweetVideoMetaSchema = Schema.fromJsonString(
     width: Schema.Number,
   }),
 );
+
+const TweetCardsManifestSchema = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      height: Schema.Number,
+      kind: Schema.Literal("single"),
+      tier: Schema.Literals([1, 2]),
+      width: Schema.Number,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("paginated"),
+      pages: Schema.Array(
+        Schema.Struct({
+          height: Schema.Number,
+          width: Schema.Number,
+        }),
+      ),
+    }),
+    Schema.Struct({
+      charCount: Schema.Number,
+      height: Schema.Number,
+      kind: Schema.Literal("hero"),
+      readerUrl: Schema.String,
+      readMinutes: Schema.Number,
+      width: Schema.Number,
+    }),
+  ]),
+);
+
+export type TweetCardsResult =
+  | {
+      card: RenderResult;
+      kind: "single";
+      tier: 1 | 2;
+    }
+  | {
+      kind: "paginated";
+      pages: RenderResult[];
+      tier: 3;
+    }
+  | {
+      card: RenderResult;
+      charCount: number;
+      kind: "hero";
+      readerUrl: string;
+      readMinutes: number;
+      tier: 4;
+    };
+
+export function tweetSingleS3Path(tweetId: string, variant: TweetCardsVariant): string {
+  return `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}.jpg`;
+}
+
+export function tweetPageS3Path(tweetId: string, variant: TweetCardsVariant, pageIndex: number): string {
+  return `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}-p${pageIndex}.jpg`;
+}
+
+export function tweetHeroS3Path(tweetId: string, variant: TweetCardsVariant): string {
+  return `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}-hero.jpg`;
+}
+
+function tweetCardsManifestS3Path(tweetId: string, variant: TweetCardsVariant): string {
+  return `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}-cards.json`;
+}
 
 export interface CachedTweetVideoMeta {
   duration: number;
@@ -135,14 +209,22 @@ const mapMediaData = Effect.fn("mapMediaData")(function* mapMediaData(media: FxE
   } satisfies TweetData["media"];
 });
 
+const MAX_QUOTE_DEPTH = 2;
+
 function buildTweetData(
   tweet: FxEmbedTweet,
   replyingTo?: string,
+  quoteDepth = 0,
 ): Effect.Effect<TweetData, never, HttpClient.HttpClient> {
   return Effect.gen(function* () {
     const media = yield* mapMediaData(tweet.media);
     const translation = tweet.translation?.source_lang === "ru" ? null : tweet.translation;
-    const quote = tweet.quote ? yield* buildTweetData(tweet.quote) : null;
+
+    const quote =
+      tweet.quote && quoteDepth < MAX_QUOTE_DEPTH
+        ? yield* buildTweetData(tweet.quote, undefined, quoteDepth + 1)
+        : null;
+
     const text = tweet.stripLinkCardUrl(translation?.text ?? tweet.text);
 
     return {
@@ -165,6 +247,22 @@ function buildTweetData(
     } satisfies TweetData;
   });
 }
+
+// FxTwitter only returns 1 level of quote per request; 1 bounded follow-up hydrates Level 3.
+const fetchNestedQuote = Effect.fn("fetchNestedQuote")(function* fetchNestedQuote(quoteId: string) {
+  const twitterApi = yield* TwitterApi.Service;
+
+  const quotedTweet = yield* twitterApi.getFxTweet(quoteId, TWEET_IMAGE_TRANSLATION_LANGUAGE).pipe(
+    Effect.tapError((error) => Effect.logDebug("Failed to fetch nested quote", { error, quoteId })),
+    Effect.orElseSucceed(() => null),
+  );
+
+  if (!quotedTweet?.quote) {
+    return null;
+  }
+
+  return yield* buildTweetData(quotedTweet.quote, undefined, MAX_QUOTE_DEPTH);
+});
 
 const MAX_REPLY_CHAIN_DEPTH = 3;
 
@@ -222,22 +320,254 @@ export const prepareTweetData = Effect.fn("prepareTweetData")(function* prepareT
     return yield* new TweetMediaError({ message: "Tweet not found" });
   }
 
-  let replyChain: TweetData[] = [];
-  let hasMoreInChain = false;
+  const replyParentId =
+    tweet.replying_to_status !== undefined && tweet.replying_to_status !== null && tweet.replying_to_status !== ""
+      ? tweet.replying_to_status
+      : null;
 
-  if (tweet.replying_to_status !== undefined && tweet.replying_to_status !== null && tweet.replying_to_status !== "") {
-    const chainResult = yield* fetchReplyChain(tweet.replying_to_status);
-    replyChain = chainResult.chain;
-    hasMoreInChain = chainResult.hasMore;
-  }
+  const outerQuoteId = tweet.quote != null && tweet.quote.quote == null ? tweet.quote.id : "";
+  const nestedQuoteId = outerQuoteId !== "" && outerQuoteId !== tweet.id ? outerQuoteId : null;
 
-  const base = yield* buildTweetData(tweet, replyChain.length > 0 ? (tweet.replying_to ?? undefined) : undefined);
+  const [chainResult, nestedQuote] = yield* Effect.all(
+    [
+      replyParentId === null ? Effect.succeed({ chain: [], hasMore: false }) : fetchReplyChain(replyParentId),
+      nestedQuoteId === null ? Effect.succeed(null) : fetchNestedQuote(nestedQuoteId),
+    ],
+    { concurrency: "unbounded" },
+  );
+
+  const base = yield* buildTweetData(
+    tweet,
+    chainResult.chain.length > 0 ? (tweet.replying_to ?? undefined) : undefined,
+  );
 
   return {
     ...base,
-    replyChain,
-    hasMoreInChain,
+    quote: base.quote && nestedQuote ? { ...base.quote, quote: nestedQuote } : base.quote,
+    replyChain: chainResult.chain,
+    hasMoreInChain: chainResult.hasMore,
   } satisfies TweetData;
+});
+
+async function readCachedTweetCardsFromS3(
+  tweetId: string,
+  variant: TweetCardsVariant,
+): Promise<TweetCardsResult | null> {
+  const manifestFile = s3.file(tweetCardsManifestS3Path(tweetId, variant));
+
+  if (!(await manifestFile.exists())) {
+    return null;
+  }
+
+  const decoded = Schema.decodeOption(TweetCardsManifestSchema)(await manifestFile.text());
+
+  if (Option.isNone(decoded)) {
+    return null;
+  }
+
+  const manifest = decoded.value;
+
+  if (manifest.kind === "single") {
+    const file = s3.file(tweetSingleS3Path(tweetId, variant));
+
+    if (!(await file.exists())) {
+      return null;
+    }
+
+    return {
+      card: {
+        buffer: Buffer.from(await file.arrayBuffer()),
+        failedUrls: [],
+        height: manifest.height,
+        width: manifest.width,
+      },
+      kind: "single",
+      tier: manifest.tier,
+    };
+  }
+
+  if (manifest.kind === "hero") {
+    const file = s3.file(tweetHeroS3Path(tweetId, variant));
+
+    if (!(await file.exists())) {
+      return null;
+    }
+
+    return {
+      card: {
+        buffer: Buffer.from(await file.arrayBuffer()),
+        failedUrls: [],
+        height: manifest.height,
+        width: manifest.width,
+      },
+      charCount: manifest.charCount,
+      kind: "hero",
+      readerUrl: manifest.readerUrl,
+      readMinutes: manifest.readMinutes,
+      tier: 4,
+    };
+  }
+
+  const files = manifest.pages.map((_, index) => s3.file(tweetPageS3Path(tweetId, variant, index)));
+  const exists = await Promise.all(files.map(async (file) => await file.exists()));
+
+  if (exists.some((present) => !present)) {
+    return null;
+  }
+
+  const buffers = await Promise.all(files.map(async (file) => Buffer.from(await file.arrayBuffer())));
+
+  return {
+    kind: "paginated",
+    pages: manifest.pages.map((page, index) => ({
+      buffer: buffers[index]!,
+      failedUrls: [],
+      height: page.height,
+      width: page.width,
+    })),
+    tier: 3,
+  };
+}
+
+async function writeTweetCardsToS3(
+  tweetId: string,
+  variant: TweetCardsVariant,
+  result: TweetCardsResult,
+): Promise<void> {
+  if (result.kind === "single") {
+    await s3.write(tweetSingleS3Path(tweetId, variant), result.card.buffer, { type: IMAGE_JPEG_CONTENT_TYPE });
+    await s3.write(
+      tweetCardsManifestS3Path(tweetId, variant),
+      JSON.stringify({
+        height: result.card.height,
+        kind: "single",
+        tier: result.tier,
+        width: result.card.width,
+      }),
+      { type: "application/json" },
+    );
+
+    return;
+  }
+
+  if (result.kind === "hero") {
+    await s3.write(tweetHeroS3Path(tweetId, variant), result.card.buffer, { type: IMAGE_JPEG_CONTENT_TYPE });
+    await s3.write(
+      tweetCardsManifestS3Path(tweetId, variant),
+      JSON.stringify({
+        charCount: result.charCount,
+        height: result.card.height,
+        kind: "hero",
+        readerUrl: result.readerUrl,
+        readMinutes: result.readMinutes,
+        width: result.card.width,
+      }),
+      { type: "application/json" },
+    );
+
+    return;
+  }
+
+  await Promise.all(
+    result.pages.map(
+      async (page, index) =>
+        await s3.write(tweetPageS3Path(tweetId, variant, index), page.buffer, { type: IMAGE_JPEG_CONTENT_TYPE }),
+    ),
+  );
+
+  // Write manifest after all page objects so readers never see an incomplete page set.
+  await s3.write(
+    tweetCardsManifestS3Path(tweetId, variant),
+    JSON.stringify({
+      kind: "paginated",
+      pages: result.pages.map((page) => ({ height: page.height, width: page.width })),
+    }),
+    { type: "application/json" },
+  );
+}
+
+function hasAnyFailedUrls(output: RenderedTweetOutput): boolean {
+  if (output.kind === "paginated") {
+    return output.pages.some((page) => page.failedUrls.length > 0);
+  }
+
+  return output.card.failedUrls.length > 0;
+}
+
+export const generateTweetCards = Effect.fn("generateTweetCards")(function* generateTweetCards(
+  tweetId: string,
+  theme: Theme = "light",
+  options?: {
+    fetchedTweet?: FxEmbedTweet;
+    includeReplyChain?: boolean;
+    preparedTweet?: TweetData;
+  },
+) {
+  const variant: TweetCardsVariant = options?.includeReplyChain === false ? `${theme}-no-chain` : theme;
+
+  const cachedResult = yield* Effect.tryPromise({
+    try: async () => await readCachedTweetCardsFromS3(tweetId, variant),
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to read cached tweet cards" }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Failed to read cached tweet cards from S3, falling back to render", {
+        error,
+        tweetId,
+        variant,
+      }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+
+  if (cachedResult) {
+    yield* Effect.logDebug("Found cached tweet cards in S3", { kind: cachedResult.kind, tweetId, variant });
+
+    return cachedResult;
+  }
+
+  const baseTweetData = options?.preparedTweet ?? (yield* prepareTweetData(tweetId, options?.fetchedTweet));
+
+  const tweetData: TweetData =
+    options?.includeReplyChain === false ? { ...baseTweetData, hasMoreInChain: false, replyChain: [] } : baseTweetData;
+
+  const rendered = yield* Effect.tryPromise({
+    try: async () => await renderTweetCards(tweetData, theme),
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to render tweet cards" }),
+  });
+
+  const result: TweetCardsResult =
+    rendered.kind === "hero"
+      ? {
+          ...rendered,
+          readerUrl:
+            (yield* Telegraph.Service.use((telegraph) => telegraph.publishTweetPage(tweetId, tweetData))) ??
+            `https://x.com/i/status/${tweetId}`,
+        }
+      : rendered;
+
+  if (hasAnyFailedUrls(rendered)) {
+    yield* Effect.logWarning("Skipping S3 write for tweet cards with failed image fetches", {
+      kind: result.kind,
+      tweetId,
+      variant,
+    });
+
+    return result;
+  }
+
+  yield* Effect.tryPromise({
+    try: async () => {
+      await writeTweetCardsToS3(tweetId, variant, result);
+    },
+    catch: (cause) => new TweetMediaError({ cause, message: "Failed to upload rendered tweet cards" }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Failed to upload rendered tweet cards to S3", { error, tweetId, variant }),
+    ),
+    Effect.ignore,
+  );
+
+  return result;
 });
 
 export type TweetImageResult = RenderResult;
@@ -309,7 +639,7 @@ export const generateTweetImage = Effect.fn("generateTweetImage")(function* gene
 
   const uploaded = yield* Effect.tryPromise({
     try: async () => {
-      await s3.write(s3Path, result.buffer, { type: "image/jpeg" });
+      await s3.write(s3Path, result.buffer, { type: IMAGE_JPEG_CONTENT_TYPE });
 
       return true;
     },
@@ -423,7 +753,7 @@ async function writeTweetVideoToS3(tweetId: string, theme: Theme, result: Render
 
   await Promise.all([
     s3.write(paths.mp4Path, result.buffer, { type: "video/mp4" }),
-    s3.write(paths.thumbnailPath, result.thumbnail, { type: "image/jpeg" }),
+    s3.write(paths.thumbnailPath, result.thumbnail, { type: IMAGE_JPEG_CONTENT_TYPE }),
   ]);
 
   // Write metadata after the media objects so readers never see a metadata entry for an unuploaded video.

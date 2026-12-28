@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { cleanupTweetText, db, extractTweetId } from "@starlight/utils";
 import { Option, Schema } from "effect";
-import { Composer, GrammyError, InlineKeyboard, InputFile } from "grammy";
+import { Composer, GrammyError, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
 import env from "@/env";
 import { bot } from "@/bot";
 import type { FxEmbedTweet, FxEmbedVideo } from "@/services/fxembed/types";
 import { runtime } from "@/services/runtime";
-import { generateTweetImage, generateTweetVideo } from "@/services/tweet/tweet-image.service";
+import { generateTweetCards, generateTweetImage, generateTweetVideo } from "@/services/tweet/tweet-image.service";
 import type { Theme } from "@/services/tweet/tweet-image.service";
 import { TwitterApi } from "@/services/twitter-api";
 import { downloadVideo, downloadVideoFromUrl } from "@/services/video";
@@ -271,21 +271,49 @@ async function sendTweetImageFallback(ctx: Context, tweet: FxEmbedTweet, message
   ctx.logger.info({ tweetId }, "No video in tweet, generating image instead");
 
   try {
-    const result = await runtime.runPromise(generateTweetImage(tweetId, "light", tweet));
-    const photo = new InputFile(result.buffer, `tweet-${tweetId}.jpg`);
+    const result = await runtime.runPromise(generateTweetCards(tweetId, "light", { fetchedTweet: tweet }));
+    const tweetUrl = getTweetUrl(tweetId);
+    const isPrivate = ctx.chat?.type === "private";
+
+    if (result.kind === "paginated") {
+      const mediaGroup = result.pages.map((page, index) =>
+        InputMediaBuilder.photo(
+          new InputFile(page.buffer, `tweet-${tweetId}-p${index}.jpg`),
+          index === 0 ? { caption: tweetUrl } : undefined,
+        ),
+      );
+
+      await (isPrivate
+        ? ctx.replyWithMediaGroup(mediaGroup, { message_thread_id: messageThreadId })
+        : bot.api.sendMediaGroup(ctx.chatId!, mediaGroup, { message_thread_id: messageThreadId }));
+
+      return;
+    }
+
+    const photo = new InputFile(result.card.buffer, `tweet-${tweetId}.jpg`);
+    const keyboard = new InlineKeyboard();
+
+    if (result.kind === "hero") {
+      keyboard.url("📖 Read full post", result.readerUrl);
+    }
+
+    if (isPrivate) {
+      if (result.kind === "hero") {
+        keyboard.row();
+      }
+
+      keyboard.text("🌙 Change theme", `tweet_img:toggle:${tweetId}:dark:${ctx.from!.id}`);
+    }
+
+    const replyMarkup = result.kind === "hero" || isPrivate ? keyboard : undefined;
 
     const options = {
-      caption: getTweetUrl(tweetId),
+      caption: tweetUrl,
       message_thread_id: messageThreadId,
-      reply_markup:
-        ctx.chat?.type === "private"
-          ? new InlineKeyboard().text("🌙 Change theme", `tweet_img:toggle:${tweetId}:dark:${ctx.from!.id}`)
-          : undefined,
+      reply_markup: replyMarkup,
     };
 
-    await (ctx.chat?.type === "private"
-      ? ctx.replyWithPhoto(photo, options)
-      : bot.api.sendPhoto(ctx.chatId!, photo, options));
+    await (isPrivate ? ctx.replyWithPhoto(photo, options) : bot.api.sendPhoto(ctx.chatId!, photo, options));
   } catch (imgError) {
     ctx.logger.error({ error: imgError, tweetId }, "Failed to generate tweet image");
     await sendTextMessage(ctx, "Can't process this tweet, sorry.", {

@@ -577,3 +577,193 @@ test.each([
     MAX_RENDERED_VIDEO_BYTES,
   );
 });
+
+// Product rule: tweets route through 4 height tiers (550 px -> 680 px wide -> 2..6 crisp 4:5 pages -> hero preview)
+// so every rendered photo stays crisp inside Telegram's 2560 px full-screen box and never hits PHOTO_INVALID_DIMENSIONS.
+test("test_routes_tweets_across_all_4_height_tiers", async () => {
+  const { renderTweetCards } = await import("@/services/render");
+
+  const avatar = await sharp({ create: { background: "#336699", channels: 3, height: 16, width: 16 } })
+    .jpeg()
+    .toBuffer();
+
+  const server = Bun.serve({
+    port: 0,
+    fetch: () => new Response(avatar, { headers: { "content-type": "image/jpeg" } }),
+  });
+
+  try {
+    const avatarUrl = `${server.url.toString()}avatar.jpg`;
+
+    const baseTweet = {
+      authorAvatarUrl: avatarUrl,
+      authorName: "Author",
+      authorUsername: "author",
+      createdAt: new Date(2026, 11, 28, 12, 0),
+    };
+
+    const paragraph =
+      "Telegram compresses every photo into fixed bounding boxes, so tall vertical strips lose horizontal resolution and turn text blurry on phones.";
+
+    const tier1 = await renderTweetCards({ ...baseTweet, text: "Short post" }, "light");
+    expect(tier1.kind).toBe("single");
+    expect(tier1.tier).toBe(1);
+
+    if (tier1.kind === "single") {
+      expect(tier1.card.width).toBe(1100);
+      expect(tier1.card.height).toBeLessThanOrEqual(2560);
+    }
+
+    const tier2 = await renderTweetCards(
+      { ...baseTweet, text: Array.from({ length: 18 }, (_, i) => `${i + 1}. ${paragraph}`).join("\n\n") },
+      "light",
+    );
+
+    expect(tier2.kind).toBe("single");
+    expect(tier2.tier).toBe(2);
+
+    if (tier2.kind === "single") {
+      expect(tier2.card.width).toBe(1360);
+      expect(tier2.card.height).toBeLessThanOrEqual(3200);
+    }
+
+    const tier3 = await renderTweetCards(
+      { ...baseTweet, text: Array.from({ length: 30 }, (_, i) => `${i + 1}. ${paragraph}`).join("\n\n") },
+      "light",
+    );
+
+    expect(tier3.kind).toBe("paginated");
+    expect(tier3.tier).toBe(3);
+
+    if (tier3.kind === "paginated") {
+      expect(tier3.pages.length).toBeGreaterThanOrEqual(2);
+      expect(tier3.pages.length).toBeLessThanOrEqual(6);
+
+      for (const page of tier3.pages) {
+        expect(page.width).toBe(1100);
+        expect(page.height).toBeLessThanOrEqual(2560);
+      }
+    }
+
+    const tier4 = await renderTweetCards(
+      { ...baseTweet, text: Array.from({ length: 65 }, (_, i) => `${i + 1}. ${paragraph}`).join("\n\n") },
+      "light",
+    );
+
+    expect(tier4.kind).toBe("hero");
+    expect(tier4.tier).toBe(4);
+
+    if (tier4.kind === "hero") {
+      expect(tier4.card.width).toBe(1100);
+      expect(tier4.card.height).toBeLessThanOrEqual(1280);
+      expect(tier4.readMinutes).toBeGreaterThanOrEqual(1);
+    }
+  } finally {
+    await server.stop(true);
+  }
+});
+
+// Product rule: Level 3 nested quotes render inside Level 2 with a left vertical bar and clamp long text.
+test("test_renders_level_3_nested_quote_and_clamps_long_inner_text", async () => {
+  const { renderTweetCards } = await import("@/services/render");
+
+  const avatar = await sharp({ create: { background: "#336699", channels: 3, height: 16, width: 16 } })
+    .jpeg()
+    .toBuffer();
+
+  const server = Bun.serve({
+    port: 0,
+    fetch: () => new Response(avatar, { headers: { "content-type": "image/jpeg" } }),
+  });
+
+  try {
+    const avatarUrl = `${server.url.toString()}avatar.jpg`;
+
+    const baseQuote = {
+      authorAvatarUrl: avatarUrl,
+      authorName: "Middle",
+      authorUsername: "middle",
+      text: "Middle quote text",
+    };
+
+    const withoutInner = await renderTweetCards(
+      { authorAvatarUrl: avatarUrl, authorName: "Main", authorUsername: "main", quote: baseQuote, text: "Top" },
+      "light",
+    );
+
+    const withShortInner = await renderTweetCards(
+      {
+        authorAvatarUrl: avatarUrl,
+        authorName: "Main",
+        authorUsername: "main",
+        quote: {
+          ...baseQuote,
+          quote: { authorAvatarUrl: avatarUrl, authorName: "Deep", authorUsername: "deep", text: "Short premise" },
+        },
+        text: "Top",
+      },
+      "light",
+    );
+
+    const withLongInner = await renderTweetCards(
+      {
+        authorAvatarUrl: avatarUrl,
+        authorName: "Main",
+        authorUsername: "main",
+        quote: {
+          ...baseQuote,
+          quote: {
+            authorAvatarUrl: avatarUrl,
+            authorName: "Deep",
+            authorUsername: "deep",
+            text: Array.from({ length: 12 }, () => "A very long deepest quote sentence that should clamp.").join(" "),
+          },
+        },
+        text: "Top",
+      },
+      "light",
+    );
+
+    const withTallPhotoInner = await renderTweetCards(
+      {
+        authorAvatarUrl: avatarUrl,
+        authorName: "Main",
+        authorUsername: "main",
+        quote: {
+          ...baseQuote,
+          quote: {
+            authorAvatarUrl: avatarUrl,
+            authorName: "Deep",
+            authorUsername: "deep",
+            media: { photos: [{ height: 1600, url: avatarUrl, width: 600 }] },
+            text: "Short premise",
+          },
+        },
+        text: "Top",
+      },
+      "light",
+    );
+
+    expect(withoutInner.kind).toBe("single");
+    expect(withShortInner.kind).toBe("single");
+    expect(withLongInner.kind).toBe("single");
+    expect(withTallPhotoInner.kind).toBe("single");
+
+    if (
+      withoutInner.kind === "single" &&
+      withShortInner.kind === "single" &&
+      withLongInner.kind === "single" &&
+      withTallPhotoInner.kind === "single"
+    ) {
+      expect(withShortInner.card.height).toBeGreaterThan(withoutInner.card.height + 60);
+      // Clamped at 4 lines, so a 12-sentence deepest post adds at most ~3 extra lines over a 1-line deepest post.
+      expect(withLongInner.card.height - withShortInner.card.height).toBeLessThan(260);
+      // Level 3 media is height-capped at 260 logical px (520 px @2x) instead of expanding to full 1232 logical px.
+      const photoDelta = withTallPhotoInner.card.height - withShortInner.card.height;
+      expect(photoDelta).toBeGreaterThan(480);
+      expect(photoDelta).toBeLessThan(580);
+    }
+  } finally {
+    await server.stop(true);
+  }
+});

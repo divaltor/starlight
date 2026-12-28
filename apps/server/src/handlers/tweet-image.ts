@@ -7,13 +7,21 @@ import { findEmbeddableVideos, renderTweetImage } from "@/services/render";
 import type { RenderResult } from "@/services/render";
 import { runtime } from "@/services/runtime";
 import {
-  generateTweetImage,
+  generateTweetCards,
   generateTweetVideo,
   prepareTweetData,
   readCachedTweetVideoMeta,
   TWEET_IMAGE_CACHE_PREFIX,
+  tweetHeroS3Path,
+  tweetPageS3Path,
+  tweetSingleS3Path,
 } from "@/services/tweet/tweet-image.service";
-import type { CachedTweetVideoMeta, Theme } from "@/services/tweet/tweet-image.service";
+import type {
+  CachedTweetVideoMeta,
+  Theme,
+  TweetCardsResult,
+  TweetCardsVariant,
+} from "@/services/tweet/tweet-image.service";
 import { TwitterApi } from "@/services/twitter-api";
 import { s3 } from "@/storage";
 import type { Context } from "@/types";
@@ -27,13 +35,67 @@ const THUMBNAIL_WIDTH = 320;
 const TWEET_TRANSLATION_LANGUAGE = "en";
 const VIDEO_URL_LIMIT_BYTES = 20 * 1024 * 1024;
 const RENDERING_CALLBACK_DATA = "tweet_vid:rendering";
+const PAGINATION_NOOP_CALLBACK_DATA = "tweet_pg:noop";
 const CHOSEN_INLINE_VIDEO_RE = /^tweet_vid:(?<tweetId>\d+):(?<theme>light|dark)$/u;
+const PAGINATION_CALLBACK_RE = /^tweet_pg:(?<tweetId>\d+):(?<variantCode>l|d|ln|dn):(?<page>\d+):(?<total>\d+)$/u;
 
-function createThemeKeyboard(tweetId: string, currentTheme: Theme, userId: number): InlineKeyboard {
+type VariantCode = "l" | "d" | "ln" | "dn";
+
+const DARK_NO_CHAIN_VARIANT = "dark-no-chain" as const;
+const LIGHT_NO_CHAIN_VARIANT = "light-no-chain" as const;
+
+const VARIANT_TO_CODE: Record<TweetCardsVariant, VariantCode> = {
+  dark: "d",
+  [DARK_NO_CHAIN_VARIANT]: "dn",
+  light: "l",
+  [LIGHT_NO_CHAIN_VARIANT]: "ln",
+};
+
+const CODE_TO_VARIANT: Record<VariantCode, { includeReplyChain: boolean; theme: Theme; variant: TweetCardsVariant }> = {
+  d: { includeReplyChain: true, theme: "dark", variant: "dark" },
+  dn: { includeReplyChain: false, theme: "dark", variant: DARK_NO_CHAIN_VARIANT },
+  l: { includeReplyChain: true, theme: "light", variant: "light" },
+  ln: { includeReplyChain: false, theme: "light", variant: LIGHT_NO_CHAIN_VARIANT },
+};
+
+const PaginationMatchSchema = Schema.Struct({
+  page: Schema.String,
+  total: Schema.String,
+  tweetId: Schema.String,
+  variantCode: Schema.Literals(["l", "d", "ln", "dn"]),
+});
+
+function createThemeKeyboard(tweetId: string, currentTheme: Theme, userId: number, readerUrl?: string): InlineKeyboard {
   const nextTheme = currentTheme === "dark" ? "light" : "dark";
   const buttonText = currentTheme === "dark" ? "☀️ Change theme" : "🌙 Change theme";
+  const keyboard = new InlineKeyboard();
 
-  return new InlineKeyboard().text(buttonText, `tweet_img:toggle:${tweetId}:${nextTheme}:${userId}`);
+  if (readerUrl !== undefined) {
+    keyboard.url("📖 Read full post", readerUrl).row();
+  }
+
+  return keyboard.text(buttonText, `tweet_img:toggle:${tweetId}:${nextTheme}:${userId}`);
+}
+
+function createPaginationKeyboard(
+  tweetId: string,
+  variantCode: VariantCode,
+  page: number,
+  total: number,
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+
+  if (page > 0) {
+    keyboard.text("◀ Prev", `tweet_pg:${tweetId}:${variantCode}:${page - 1}:${total}`);
+  }
+
+  keyboard.text(`${page + 1} / ${total}`, PAGINATION_NOOP_CALLBACK_DATA);
+
+  if (page < total - 1) {
+    keyboard.text("Next ▶", `tweet_pg:${tweetId}:${variantCode}:${page + 1}:${total}`);
+  }
+
+  return keyboard;
 }
 
 function buildCachedInlineVideoCard(
@@ -118,62 +180,42 @@ composer
       }
 
       const [lightResult, darkResult] = await Promise.all([
-        renderTweetImage(tweetData, "light"),
-        renderTweetImage(tweetData, "dark"),
+        runtime.runPromise(generateTweetCards(tweetId, "light", { preparedTweet: tweetData })),
+        runtime.runPromise(generateTweetCards(tweetId, "dark", { preparedTweet: tweetData })),
       ]);
 
       const results = await Promise.all([
-        uploadInlinePhoto(tweetId, "light", "Light theme", lightResult),
-        uploadInlinePhoto(tweetId, "dark", "Dark theme", darkResult),
+        uploadInlineCardsResult(tweetId, "light", "Light theme", lightResult),
+        uploadInlineCardsResult(tweetId, "dark", "Dark theme", darkResult),
       ]);
 
-      const generatedImages = [
-        {
-          height: lightResult.height,
-          sizeBytes: lightResult.buffer.length,
-          theme: "light",
-          width: lightResult.width,
-        },
-        {
-          height: darkResult.height,
-          sizeBytes: darkResult.buffer.length,
-          theme: "dark",
-          width: darkResult.width,
-        },
-      ];
+      const generatedImages = [summarizeCardsLog("light", lightResult), summarizeCardsLog("dark", darkResult)];
 
       if ((tweetData.replyChain?.length ?? 0) !== 0) {
-        const tweetDataWithoutChain = {
-          ...tweetData,
-          replyChain: [],
-          hasMoreInChain: false,
-        };
-
         const [lightNoChainResult, darkNoChainResult] = await Promise.all([
-          renderTweetImage(tweetDataWithoutChain, "light"),
-          renderTweetImage(tweetDataWithoutChain, "dark"),
+          runtime.runPromise(
+            generateTweetCards(tweetId, "light", { includeReplyChain: false, preparedTweet: tweetData }),
+          ),
+          runtime.runPromise(
+            generateTweetCards(tweetId, "dark", { includeReplyChain: false, preparedTweet: tweetData }),
+          ),
         ]);
 
         results.push(
           ...(await Promise.all([
-            uploadInlinePhoto(tweetId, "light-no-chain", "Light theme, without replies", lightNoChainResult),
-            uploadInlinePhoto(tweetId, "dark-no-chain", "Dark theme, without replies", darkNoChainResult),
+            uploadInlineCardsResult(
+              tweetId,
+              LIGHT_NO_CHAIN_VARIANT,
+              "Light theme, without replies",
+              lightNoChainResult,
+            ),
+            uploadInlineCardsResult(tweetId, DARK_NO_CHAIN_VARIANT, "Dark theme, without replies", darkNoChainResult),
           ])),
         );
 
         generatedImages.push(
-          {
-            height: lightNoChainResult.height,
-            sizeBytes: lightNoChainResult.buffer.length,
-            theme: "light-no-chain",
-            width: lightNoChainResult.width,
-          },
-          {
-            height: darkNoChainResult.height,
-            sizeBytes: darkNoChainResult.buffer.length,
-            theme: "dark-no-chain",
-            width: darkNoChainResult.width,
-          },
+          summarizeCardsLog(LIGHT_NO_CHAIN_VARIANT, lightNoChainResult),
+          summarizeCardsLog(DARK_NO_CHAIN_VARIANT, darkNoChainResult),
         );
       }
 
@@ -270,6 +312,103 @@ composer.callbackQuery(RENDERING_CALLBACK_DATA, async (ctx) => {
   await ctx.answerCallbackQuery({ text: "Rendering video, please wait..." });
 });
 
+composer.callbackQuery(PAGINATION_NOOP_CALLBACK_DATA, async (ctx) => {
+  await ctx.answerCallbackQuery();
+});
+
+composer
+  .callbackQuery(PAGINATION_CALLBACK_RE)
+  .filter((ctx) => ctx.inlineMessageId !== undefined && ctx.inlineMessageId !== "")
+  .use(async (ctx) => {
+    const parsed = Schema.decodeUnknownSync(PaginationMatchSchema)(
+      typeof ctx.match === "string" ? undefined : ctx.match.groups,
+    );
+
+    const { includeReplyChain, theme, variant } = CODE_TO_VARIANT[parsed.variantCode];
+    const requestedPage = Number(parsed.page);
+    const expectedTotal = Number(parsed.total);
+    const pagePath = tweetPageS3Path(parsed.tweetId, variant, requestedPage);
+
+    await ctx.answerCallbackQuery();
+
+    let totalPages = expectedTotal;
+
+    if (!(await s3.file(pagePath).exists())) {
+      const generated = await runtime.runPromise(generateTweetCards(parsed.tweetId, theme, { includeReplyChain }));
+
+      if (generated.kind !== "paginated" || requestedPage >= generated.pages.length) {
+        return;
+      }
+
+      totalPages = generated.pages.length;
+      await s3.write(pagePath, generated.pages[requestedPage]!.buffer, { type: IMAGE_JPEG_TYPE });
+    }
+
+    try {
+      await ctx.api.editMessageMediaInline(
+        ctx.inlineMessageId!,
+        {
+          caption: `https://x.com/i/status/${parsed.tweetId}`,
+          media: `${env.BASE_CDN_URL}/${pagePath}`,
+          type: "photo",
+        },
+        {
+          reply_markup: createPaginationKeyboard(parsed.tweetId, parsed.variantCode, requestedPage, totalPages),
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof GrammyError)) {
+        throw error;
+      }
+
+      ctx.logger.warn({ error, page: requestedPage, tweetId: parsed.tweetId }, "Failed to flip inline tweet page");
+    }
+  });
+
+composer
+  .callbackQuery(PAGINATION_CALLBACK_RE)
+  .filter((ctx) => ctx.inlineMessageId === undefined && ctx.chat !== undefined)
+  .use(async (ctx) => {
+    const parsed = Schema.decodeUnknownSync(PaginationMatchSchema)(
+      typeof ctx.match === "string" ? undefined : ctx.match.groups,
+    );
+
+    const { includeReplyChain, theme } = CODE_TO_VARIANT[parsed.variantCode];
+    const requestedPage = Number(parsed.page);
+
+    await ctx.answerCallbackQuery();
+
+    const generated = await runtime.runPromise(generateTweetCards(parsed.tweetId, theme, { includeReplyChain }));
+
+    if (generated.kind !== "paginated" || requestedPage >= generated.pages.length) {
+      return;
+    }
+
+    try {
+      await ctx.editMessageMedia(
+        {
+          caption: ctx.msg?.caption,
+          media: new InputFile(generated.pages[requestedPage]!.buffer, `tweet-${parsed.tweetId}-p${requestedPage}.jpg`),
+          type: "photo",
+        },
+        {
+          reply_markup: createPaginationKeyboard(
+            parsed.tweetId,
+            parsed.variantCode,
+            requestedPage,
+            generated.pages.length,
+          ),
+        },
+      );
+    } catch (error) {
+      if (error instanceof GrammyError) {
+        ctx.logger.warn({ error, page: requestedPage, tweetId: parsed.tweetId }, "Failed to flip chat tweet page");
+      } else {
+        throw error;
+      }
+    }
+  });
+
 async function uploadPendingInlineVideoPhoto(tweetId: string, theme: Theme, title: string, result: RenderResult) {
   const s3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${theme}.jpg`;
   const thumbnailS3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${theme}-thumb.jpg`;
@@ -293,25 +432,93 @@ async function uploadPendingInlineVideoPhoto(tweetId: string, theme: Theme, titl
   });
 }
 
+function summarizeCardsLog(variant: TweetCardsVariant, result: TweetCardsResult) {
+  if (result.kind === "paginated") {
+    return {
+      kind: result.kind,
+      pageCount: result.pages.length,
+      theme: variant,
+      tier: result.tier,
+    };
+  }
+
+  return {
+    height: result.card.height,
+    kind: result.kind,
+    sizeBytes: result.card.buffer.length,
+    theme: variant,
+    tier: result.tier,
+    width: result.card.width,
+  };
+}
+
 // Telegram Desktop caches inline images by URL; a thumbnail sharing the photo URL let a
 // partially downloaded preview show up as the sent photo (gray lower half).
-async function uploadInlinePhoto(tweetId: string, variant: string, title: string, result: RenderResult) {
-  const s3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}.jpg`;
+async function writeInlineThumbnail(buffer: Buffer, thumbnailS3Path: string): Promise<void> {
+  const thumbnail = await sharp(buffer).resize({ width: THUMBNAIL_WIDTH }).jpeg({ quality: 80 }).toBuffer();
+  await s3.write(thumbnailS3Path, thumbnail, { type: IMAGE_JPEG_TYPE });
+}
+
+async function uploadInlineCardsResult(
+  tweetId: string,
+  variant: TweetCardsVariant,
+  title: string,
+  result: TweetCardsResult,
+) {
+  if (result.kind === "paginated") {
+    const firstPage = result.pages[0]!;
+    const firstPagePath = tweetPageS3Path(tweetId, variant, 0);
+    const thumbnailS3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}-p0-thumb.jpg`;
+
+    await Promise.all([
+      ...result.pages.map(
+        async (page, index) =>
+          await s3.write(tweetPageS3Path(tweetId, variant, index), page.buffer, { type: IMAGE_JPEG_TYPE }),
+      ),
+      writeInlineThumbnail(firstPage.buffer, thumbnailS3Path),
+    ]);
+
+    return InlineQueryResultBuilder.photo(`tweet:${tweetId}:${variant}`, `${env.BASE_CDN_URL}/${firstPagePath}`, {
+      caption: `https://x.com/i/status/${tweetId}`,
+      photo_height: firstPage.height,
+      photo_width: firstPage.width,
+      reply_markup: createPaginationKeyboard(tweetId, VARIANT_TO_CODE[variant], 0, result.pages.length),
+      thumbnail_url: `${env.BASE_CDN_URL}/${thumbnailS3Path}`,
+      title: `${title} (${result.pages.length} pages)`,
+    });
+  }
+
+  if (result.kind === "hero") {
+    const heroPath = tweetHeroS3Path(tweetId, variant);
+    const thumbnailS3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}-hero-thumb.jpg`;
+
+    await Promise.all([
+      s3.write(heroPath, result.card.buffer, { type: IMAGE_JPEG_TYPE }),
+      writeInlineThumbnail(result.card.buffer, thumbnailS3Path),
+    ]);
+
+    return InlineQueryResultBuilder.photo(`tweet:${tweetId}:${variant}`, `${env.BASE_CDN_URL}/${heroPath}`, {
+      caption: `https://x.com/i/status/${tweetId}`,
+      photo_height: result.card.height,
+      photo_width: result.card.width,
+      reply_markup: new InlineKeyboard().url("📖 Read full post", result.readerUrl),
+      thumbnail_url: `${env.BASE_CDN_URL}/${thumbnailS3Path}`,
+      title: `${title} (preview + reader)`,
+    });
+  }
+
+  const s3Path = tweetSingleS3Path(tweetId, variant);
   const thumbnailS3Path = `${TWEET_IMAGE_CACHE_PREFIX}/${tweetId}/${variant}-thumb.jpg`;
 
   await Promise.all([
-    s3.write(s3Path, result.buffer, { type: IMAGE_JPEG_TYPE }),
-    sharp(result.buffer)
-      .resize({ width: THUMBNAIL_WIDTH })
-      .jpeg({ quality: 80 })
-      .toBuffer()
-      .then(async (thumbnail) => await s3.write(thumbnailS3Path, thumbnail, { type: IMAGE_JPEG_TYPE })),
+    s3.write(s3Path, result.card.buffer, { type: IMAGE_JPEG_TYPE }),
+    writeInlineThumbnail(result.card.buffer, thumbnailS3Path),
   ]);
 
   return InlineQueryResultBuilder.photo(`tweet:${tweetId}:${variant}`, `${env.BASE_CDN_URL}/${s3Path}`, {
     caption: `https://x.com/i/status/${tweetId}`,
-    photo_height: result.height,
-    photo_width: result.width,
+    photo_height: result.card.height,
+    photo_width: result.card.width,
     thumbnail_url: `${env.BASE_CDN_URL}/${thumbnailS3Path}`,
     title,
   });
@@ -346,18 +553,20 @@ chats.callbackQuery(/^tweet_img:toggle:(?<tweetId>\d+):(?<theme>light|dark):(?<u
   });
 
   try {
-    const result = await runtime.runPromise(generateTweetImage(tweetId, newTheme));
+    const result = await runtime.runPromise(generateTweetCards(tweetId, newTheme));
+    const card = result.kind === "paginated" ? result.pages[0]! : result.card;
+    const readerUrl = result.kind === "hero" ? result.readerUrl : undefined;
 
-    ctx.logger.debug({ tweetId, newTheme }, "Theme toggle image generated");
+    ctx.logger.debug({ kind: result.kind, tweetId, newTheme }, "Theme toggle image generated");
 
     await ctx.editMessageMedia(
       {
         type: "photo",
-        media: new InputFile(result.buffer, `tweet-${tweetId}.jpg`),
+        media: new InputFile(card.buffer, `tweet-${tweetId}.jpg`),
         caption: ctx.msg?.caption,
       },
       {
-        reply_markup: createThemeKeyboard(tweetId, newTheme, ctx.from.id),
+        reply_markup: createThemeKeyboard(tweetId, newTheme, ctx.from.id, readerUrl),
       },
     );
   } catch (error) {

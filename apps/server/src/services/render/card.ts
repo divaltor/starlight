@@ -19,10 +19,31 @@ function box(params: { children?: Node[]; style?: Style }): Node {
   });
 }
 
-const QUOTE_AVATAR_SIZE = 24;
+const QUOTE_AVATAR_SIZE = 20;
+const QUOTE_HEADER_GAP = 6;
 const QUOTE_FONT_SIZE_NAME = 13;
 const QUOTE_FONT_SIZE_TEXT = 14;
 const QUOTE_PADDING = 12;
+
+const INNER_QUOTE_AVATAR_SIZE = 18;
+const INNER_QUOTE_FONT_SIZE_NAME = 13;
+const INNER_QUOTE_FONT_SIZE_TEXT = 13.5;
+const INNER_QUOTE_BAR_WIDTH = 2;
+const INNER_QUOTE_BAR_INDENT = 4;
+const INNER_QUOTE_BAR_GAP = 10;
+const INNER_QUOTE_MAX_LINES = 4;
+const INNER_QUOTE_MEDIA_MAX_HEIGHT = 260;
+const INNER_QUOTE_MEDIA_RADIUS = 10;
+
+const CONT_AVATAR_SIZE = 20;
+const CONT_FONT_SIZE = 13;
+const PAGE_DOT_SIZE = 6;
+const PAGE_DOT_ACTIVE_WIDTH = 18;
+const PAGE_DOT_GAP = 5;
+
+const HERO_PREVIEW_HEIGHT = 240;
+const HERO_PREVIEW_MAX_CHARS = 1000;
+const HERO_FADE_HEIGHT = 76;
 
 const REPLY_FONT_SIZE_NAME = 13;
 const REPLY_FONT_SIZE_TEXT = 14;
@@ -47,8 +68,6 @@ const PLAY_BUTTON_WIDTH = 38;
 // text keep an 8px gap before whatever follows, and a quote only gets its own
 // 12px gap when no media/article block already separates it from the text.
 const BLOCK_GAP_BOTTOM = LAYOUT.MEDIA_GAP_BOTTOM;
-const CARD_WIDTH_INNER = LAYOUT.WIDTH - LAYOUT.PADDING * 2;
-const CHAIN_CONTENT_WIDTH = CARD_WIDTH_INNER - LAYOUT.AVATAR_SIZE - LAYOUT.AVATAR_GAP;
 
 // One body line: wider than PARAGRAPH_GAP, so the footer reads as its own group, not another paragraph.
 const FOOTER_GAP_TOP = Math.round(LAYOUT.FONT_SIZE_TEXT * LAYOUT.LINE_HEIGHT);
@@ -78,6 +97,7 @@ export interface BuildCardParams {
   failedUrls: Set<string>;
   tweet: TweetData;
   video?: VideoEmbed;
+  width?: number;
 }
 
 export interface EmbeddableVideo {
@@ -134,16 +154,19 @@ export function findNodePath(root: Node, target: Node): number[] | null {
 // Percent and aspect-ratio sizing resolves unreliably during measure(), so every
 // box carries explicit pixel geometry — the same numbers the canvas renderer used.
 export function buildTweetCard(params: BuildCardParams): Node {
+  const cardWidth = params.width ?? LAYOUT.WIDTH;
+  const cardWidthInner = cardWidth - LAYOUT.PADDING * 2;
+  const chainContentWidth = cardWidthInner - LAYOUT.AVATAR_SIZE - LAYOUT.AVATAR_GAP;
   const chain = params.tweet.replyChain ?? [];
 
   const chainNodes = chain.map((chainTweet) =>
-    replyChainItem(params.colors, params.failedUrls, chainTweet, params.video),
+    replyChainItem(params.colors, params.failedUrls, chainTweet, chainContentWidth, params.video),
   );
 
   const dots = chain.length > 0 && params.tweet.hasMoreInChain === true ? [dotsIndicator(params.colors)] : [];
 
   const tail: Node[] = [
-    headerRow(params.colors, params.failedUrls, params.tweet),
+    headerRow(params.colors, params.failedUrls, params.tweet, chainContentWidth),
     box({
       children: buildTextParagraphs(
         params.tweet.text,
@@ -151,83 +174,385 @@ export function buildTweetCard(params: BuildCardParams): Node {
           color: params.colors.text,
           fontSize: LAYOUT.FONT_SIZE_TEXT,
           lineHeight: LAYOUT.LINE_HEIGHT,
-          width: CARD_WIDTH_INNER,
+          width: cardWidthInner,
         },
         params.colors.accent,
       ),
       style: { marginTop: LAYOUT.AVATAR_GAP },
     }),
-    ...tweetExtrasNodes(params.colors, CARD_WIDTH_INNER, params.failedUrls, params.tweet, params.video),
+    ...tweetExtrasNodes(params.colors, cardWidthInner, params.failedUrls, params.tweet, params.video),
     ...(params.tweet.quote
       ? [
           quoteBox(
             params.colors,
             params.failedUrls,
-            CARD_WIDTH_INNER,
+            cardWidthInner,
             params.tweet.quote,
             hasTweetExtras(params.tweet),
             params.video,
           ),
         ]
       : []),
-    // Engagement counters on the left, timestamp on the right.
-    box({
-      children: [
-        box({
-          children: [
-            statItem(STAT_ICONS.reply, params.tweet.replies, params.colors.secondaryText),
-            statItem(STAT_ICONS.repost, params.tweet.retweets, params.colors.secondaryText),
-            statItem(STAT_ICONS.like, params.tweet.likes, params.colors.secondaryText),
-          ],
-          style: { flexDirection: "row", gap: 16 },
-        }),
-        ...(params.tweet.createdAt
-          ? [
-              text(formatTweetTimestamp(params.tweet.createdAt), {
-                color: params.colors.secondaryText,
-                fontSize: LAYOUT.FONT_SIZE_STATS,
-                marginLeft: "auto",
-              }),
-            ]
-          : []),
-      ],
-      style: {
-        alignItems: "center",
-        flexDirection: "row",
-        // Media, article, and link blocks already end with their own bottom gap.
-        marginTop: FOOTER_GAP_TOP - (params.tweet.quote == null && hasTweetExtras(params.tweet) ? BLOCK_GAP_BOTTOM : 0),
-        width: CARD_WIDTH_INNER,
-      },
-    }),
+    footerRow(
+      params.colors,
+      params.tweet,
+      cardWidthInner,
+      // Media, article, and link blocks already end with their own bottom gap.
+      FOOTER_GAP_TOP - (params.tweet.quote == null && hasTweetExtras(params.tweet) ? BLOCK_GAP_BOTTOM : 0),
+    ),
   ];
 
-  const card = box({
-    children: [...dots, ...chainNodes, ...tail],
+  return wrapCardSurface(params.colors, cardWidth, [...dots, ...chainNodes, ...tail]);
+}
+
+export interface BuildPaginatedCardsParams {
+  colors: ThemeColors;
+  extrasOnOwnPage: boolean;
+  failedUrls: Set<string>;
+  pages: string[];
+  tweet: TweetData;
+  width?: number;
+}
+
+export function buildPaginatedTweetCards(params: BuildPaginatedCardsParams): Node[] {
+  const cardWidth = params.width ?? LAYOUT.WIDTH;
+  const cardWidthInner = cardWidth - LAYOUT.PADDING * 2;
+  const chainContentWidth = cardWidthInner - LAYOUT.AVATAR_SIZE - LAYOUT.AVATAR_GAP;
+  const chain = params.tweet.replyChain ?? [];
+  const dots = chain.length > 0 && params.tweet.hasMoreInChain === true ? [dotsIndicator(params.colors)] : [];
+
+  const chainNodes = chain.map((chainTweet) =>
+    replyChainItem(params.colors, params.failedUrls, chainTweet, chainContentWidth),
+  );
+
+  const totalPages = params.pages.length + (params.extrasOnOwnPage ? 1 : 0);
+
+  const textPageNodes = params.pages.map((pageText, index) => {
+    const isFirst = index === 0;
+    const isLast = !params.extrasOnOwnPage && index === params.pages.length - 1;
+    const badge = `${index + 1} / ${totalPages}`;
+
+    const header = isFirst
+      ? [...dots, ...chainNodes, headerRow(params.colors, params.failedUrls, params.tweet, chainContentWidth, badge)]
+      : [continuationHeaderRow(params.colors, params.failedUrls, params.tweet, cardWidthInner, badge)];
+
+    const bodyNodes =
+      pageText.trim() === ""
+        ? []
+        : [
+            box({
+              children: buildTextParagraphs(
+                pageText,
+                {
+                  color: params.colors.text,
+                  fontSize: LAYOUT.FONT_SIZE_TEXT,
+                  lineHeight: LAYOUT.LINE_HEIGHT,
+                  width: cardWidthInner,
+                },
+                params.colors.accent,
+              ),
+              style: { marginTop: LAYOUT.AVATAR_GAP },
+            }),
+          ];
+
+    const trailing = isLast
+      ? [
+          ...tweetExtrasNodes(params.colors, cardWidthInner, params.failedUrls, params.tweet),
+          ...(params.tweet.quote
+            ? [
+                quoteBox(
+                  params.colors,
+                  params.failedUrls,
+                  cardWidthInner,
+                  params.tweet.quote,
+                  hasTweetExtras(params.tweet),
+                ),
+              ]
+            : []),
+          footerRow(
+            params.colors,
+            params.tweet,
+            cardWidthInner,
+            FOOTER_GAP_TOP - (params.tweet.quote == null && hasTweetExtras(params.tweet) ? BLOCK_GAP_BOTTOM : 0),
+          ),
+        ]
+      : [];
+
+    return wrapCardSurface(params.colors, cardWidth, [
+      ...header,
+      ...bodyNodes,
+      ...trailing,
+      pageDotsBar(params.colors, cardWidthInner, index, totalPages),
+    ]);
+  });
+
+  if (!params.extrasOnOwnPage) {
+    return textPageNodes;
+  }
+
+  const extrasIndex = params.pages.length;
+
+  const extrasPage = wrapCardSurface(params.colors, cardWidth, [
+    continuationHeaderRow(
+      params.colors,
+      params.failedUrls,
+      params.tweet,
+      cardWidthInner,
+      `${extrasIndex + 1} / ${totalPages}`,
+    ),
+    ...tweetExtrasNodes(params.colors, cardWidthInner, params.failedUrls, params.tweet),
+    ...(params.tweet.quote
+      ? [quoteBox(params.colors, params.failedUrls, cardWidthInner, params.tweet.quote, hasTweetExtras(params.tweet))]
+      : []),
+    footerRow(
+      params.colors,
+      params.tweet,
+      cardWidthInner,
+      FOOTER_GAP_TOP - (params.tweet.quote == null && hasTweetExtras(params.tweet) ? BLOCK_GAP_BOTTOM : 0),
+    ),
+    pageDotsBar(params.colors, cardWidthInner, extrasIndex, totalPages),
+  ]);
+
+  return [...textPageNodes, extrasPage];
+}
+
+export interface BuildHeroPreviewParams {
+  charCount: number;
+  colors: ThemeColors;
+  failedUrls: Set<string>;
+  readMinutes: number;
+  tweet: TweetData;
+}
+
+export function buildHeroPreviewCard(params: BuildHeroPreviewParams): Node {
+  const cardWidth = LAYOUT.WIDTH;
+  const cardWidthInner = cardWidth - LAYOUT.PADDING * 2;
+  const chainContentWidth = cardWidthInner - LAYOUT.AVATAR_SIZE - LAYOUT.AVATAR_GAP;
+  const previewSource = cleanTweetText(params.tweet.text).slice(0, HERO_PREVIEW_MAX_CHARS);
+  const fadeRgb = hexToRgb(params.colors.cardBackground);
+
+  const previewBlock = box({
+    children: [
+      ...buildTextParagraphs(
+        previewSource,
+        {
+          color: params.colors.text,
+          fontSize: LAYOUT.FONT_SIZE_TEXT,
+          lineHeight: LAYOUT.LINE_HEIGHT,
+          width: cardWidthInner,
+        },
+        params.colors.accent,
+      ),
+      box({
+        style: {
+          backgroundImage: `linear-gradient(to bottom, rgba(${fadeRgb}, 0), rgba(${fadeRgb}, 1))`,
+          bottom: 0,
+          height: HERO_FADE_HEIGHT,
+          left: 0,
+          position: "absolute",
+          right: 0,
+        },
+      }),
+    ],
     style: {
-      backgroundColor: params.colors.cardBackground,
+      marginTop: LAYOUT.AVATAR_GAP,
+      maxHeight: HERO_PREVIEW_HEIGHT,
+      overflow: "hidden",
+      position: "relative",
+      width: cardWidthInner,
+    },
+  });
+
+  const ctaBar = box({
+    children: [
+      text(`${params.charCount.toLocaleString("en-US")} chars · ${params.readMinutes} min read`, {
+        color: params.colors.secondaryText,
+        fontSize: LAYOUT.FONT_SIZE_STATS,
+      }),
+      text("Read full post →", {
+        color: params.colors.accent,
+        fontSize: LAYOUT.FONT_SIZE_STATS,
+        fontWeight: 700,
+        marginLeft: "auto",
+      }),
+    ],
+    style: {
+      alignItems: "center",
       borderColor: params.colors.border,
+      borderRadius: 8,
+      borderStyle: "solid",
+      borderWidth: 1,
+      flexDirection: "row",
+      marginTop: 12,
+      paddingBottom: 10,
+      paddingLeft: 12,
+      paddingRight: 12,
+      paddingTop: 10,
+      width: cardWidthInner,
+    },
+  });
+
+  return wrapCardSurface(params.colors, cardWidth, [
+    headerRow(params.colors, params.failedUrls, params.tweet, chainContentWidth),
+    previewBlock,
+    ctaBar,
+    footerRow(params.colors, params.tweet, cardWidthInner, 16),
+  ]);
+}
+
+function wrapCardSurface(colors: ThemeColors, cardWidth: number, children: Node[]): Node {
+  const card = box({
+    children,
+    style: {
+      backgroundColor: colors.cardBackground,
+      borderColor: colors.border,
       borderStyle: "solid",
       borderWidth: 1,
       padding: LAYOUT.PADDING,
       // Inherited by every text block: avoids a lone word on the last line.
       textWrap: "pretty",
-      width: LAYOUT.WIDTH,
+      width: cardWidth,
     },
   });
 
   return box({
     children: [card],
-    style: { backgroundColor: params.colors.background, width: LAYOUT.WIDTH },
+    style: { backgroundColor: colors.background, width: cardWidth },
   });
 }
 
-export function collectTweetImageUrls(tweet: TweetData): Set<string> {
-  const urls = new Set<string>([tweet.authorAvatarUrl]);
+function footerRow(colors: ThemeColors, tweet: TweetData, width: number, marginTop: number): Node {
+  return box({
+    children: [
+      box({
+        children: [
+          statItem(STAT_ICONS.reply, tweet.replies, colors.secondaryText),
+          statItem(STAT_ICONS.repost, tweet.retweets, colors.secondaryText),
+          statItem(STAT_ICONS.like, tweet.likes, colors.secondaryText),
+        ],
+        style: { flexDirection: "row", gap: 16 },
+      }),
+      ...(tweet.createdAt
+        ? [
+            text(formatTweetTimestamp(tweet.createdAt), {
+              color: colors.secondaryText,
+              fontSize: LAYOUT.FONT_SIZE_STATS,
+              marginLeft: "auto",
+            }),
+          ]
+        : []),
+    ],
+    style: {
+      alignItems: "center",
+      flexDirection: "row",
+      marginTop,
+      width,
+    },
+  });
+}
 
+function continuationHeaderRow(
+  colors: ThemeColors,
+  failedUrls: Set<string>,
+  tweet: TweetData,
+  width: number,
+  pageBadge: string,
+): Node {
+  return box({
+    children: [
+      avatarOrFallback(tweet.authorAvatarUrl, CONT_AVATAR_SIZE, colors, failedUrls),
+      box({
+        children: [
+          text(tweet.authorName, {
+            color: colors.text,
+            fontSize: CONT_FONT_SIZE,
+            fontWeight: 700,
+            ...TRUNCATE,
+            flexShrink: 0,
+            maxWidth: "60%",
+          }),
+          text(`@${tweet.authorUsername}`, {
+            color: colors.secondaryText,
+            fontSize: CONT_FONT_SIZE,
+            marginLeft: 4,
+            ...TRUNCATE,
+          }),
+        ],
+        style: { alignItems: "baseline", flexDirection: "row", flexShrink: 1, minWidth: 0 },
+      }),
+      text(pageBadge, {
+        color: colors.secondaryText,
+        flexShrink: 0,
+        fontSize: CONT_FONT_SIZE,
+        fontWeight: 700,
+        marginLeft: "auto",
+        whiteSpace: "nowrap",
+      }),
+    ],
+    style: {
+      alignItems: "center",
+      borderBottomColor: colors.border,
+      borderBottomStyle: "solid",
+      borderBottomWidth: 1,
+      flexDirection: "row",
+      gap: 8,
+      paddingBottom: 10,
+      width,
+    },
+  });
+}
+
+function pageDotsBar(colors: ThemeColors, width: number, activeIndex: number, total: number): Node {
+  return box({
+    children: Array.from({ length: total }, (_, index) =>
+      box({
+        style: {
+          backgroundColor: index === activeIndex ? colors.accent : colors.border,
+          borderRadius: PAGE_DOT_SIZE,
+          height: PAGE_DOT_SIZE,
+          width: index === activeIndex ? PAGE_DOT_ACTIVE_WIDTH : PAGE_DOT_SIZE,
+        },
+      }),
+    ),
+    style: {
+      alignItems: "center",
+      borderTopColor: colors.border,
+      borderTopStyle: "solid",
+      borderTopWidth: 1,
+      flexDirection: "row",
+      gap: PAGE_DOT_GAP,
+      justifyContent: "center",
+      marginTop: 14,
+      paddingTop: 10,
+      width,
+    },
+  });
+}
+
+function hexToRgb(hex: string): string {
+  const clean = hex.replace(/^#/u, "");
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+
+  return `${r}, ${g}, ${b}`;
+}
+
+export function collectTweetImageUrls(tweet: TweetData, quoteDepth = 0): Set<string> {
+  const urls = new Set<string>([tweet.authorAvatarUrl]);
   const media = getFirstMedia(tweet.media);
 
   if (media) {
-    urls.add(getMediaImageUrl(media));
+    const mediaUrl = getMediaImageUrl(media);
+
+    if (mediaUrl !== "") {
+      urls.add(mediaUrl);
+    }
+  }
+
+  // Level 3 inner quotes render avatar + capped media only (no article/card covers or Level 4).
+  if (quoteDepth >= 2) {
+    return urls;
   }
 
   if (tweet.article?.coverMedia) {
@@ -239,13 +564,13 @@ export function collectTweetImageUrls(tweet: TweetData): Set<string> {
   }
 
   if (tweet.quote) {
-    for (const url of collectTweetImageUrls(tweet.quote)) {
+    for (const url of collectTweetImageUrls(tweet.quote, quoteDepth + 1)) {
       urls.add(url);
     }
   }
 
   for (const chainTweet of tweet.replyChain ?? []) {
-    for (const url of collectTweetImageUrls(chainTweet)) {
+    for (const url of collectTweetImageUrls(chainTweet, 0)) {
       urls.add(url);
     }
   }
@@ -365,17 +690,156 @@ function splitUrlTail(token: string): { url: string; tail: string } {
   }
 }
 
+export function cleanTweetText(rawText: string): string {
+  return (
+    rawText
+      // Strip leading "@mention " prefixes before paragraph processing.
+      .replace(/^(?:@\w+\s*)+/u, "")
+      .trimStart()
+      .replace(HASHTAG_BLOCK_RE, "\n\n$<hashtagBlock>")
+  );
+}
+
+export interface SplitTextOptions {
+  firstPageChars: number;
+  nextPageChars: number;
+}
+
+const SENTENCE_SPLIT_RE = /(?<=[.!?。！？])\s+/u;
+
+/** Splits long tweet text into balanced pages at paragraph, line, sentence, or word boundaries. */
+export function splitTextIntoPages(rawText: string, options: SplitTextOptions): string[] {
+  const cleaned = cleanTweetText(rawText).trim();
+
+  if (cleaned === "") {
+    return [""];
+  }
+
+  const paragraphs = cleaned
+    .split(/\n\n+/u)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph !== "");
+
+  const state: PageSplitState = { current: "", options, pages: [] };
+
+  for (const paragraph of paragraphs) {
+    appendParagraphToPages(state, paragraph);
+  }
+
+  flushSplitPage(state);
+
+  return state.pages.length > 0 ? state.pages : [cleaned];
+}
+
+interface PageSplitState {
+  current: string;
+  options: SplitTextOptions;
+  pages: string[];
+}
+
+function flushSplitPage(state: PageSplitState): void {
+  if (state.current !== "") {
+    state.pages.push(state.current);
+    state.current = "";
+  }
+}
+
+function appendSplitUnit(state: PageSplitState, unit: string, separator: string): void {
+  const budget = state.pages.length === 0 ? state.options.firstPageChars : state.options.nextPageChars;
+
+  if (state.current === "") {
+    if (unit.length <= budget) {
+      state.current = unit;
+
+      return;
+    }
+
+    for (const piece of splitOversizedUnit(unit, budget)) {
+      appendSplitUnit(state, piece, " ");
+    }
+
+    return;
+  }
+
+  if (state.current.length + separator.length + unit.length <= budget) {
+    state.current = `${state.current}${separator}${unit}`;
+
+    return;
+  }
+
+  flushSplitPage(state);
+  appendSplitUnit(state, unit, separator);
+}
+
+function appendParagraphToPages(state: PageSplitState, paragraph: string): void {
+  const budget = state.pages.length === 0 ? state.options.firstPageChars : state.options.nextPageChars;
+
+  if (state.current === "" && paragraph.length <= budget) {
+    state.current = paragraph;
+
+    return;
+  }
+
+  if (state.current !== "" && state.current.length + 2 + paragraph.length <= budget) {
+    state.current = `${state.current}\n\n${paragraph}`;
+
+    return;
+  }
+
+  if (state.current !== "" && paragraph.length <= state.options.nextPageChars) {
+    flushSplitPage(state);
+    state.current = paragraph;
+
+    return;
+  }
+
+  const lines = paragraph
+    .split(/\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+
+  for (const [lineIndex, line] of lines.entries()) {
+    const sep = lineIndex === 0 ? "\n\n" : "\n";
+
+    if (line.length <= state.options.nextPageChars) {
+      appendSplitUnit(state, line, sep);
+      continue;
+    }
+
+    const sentences = line
+      .split(SENTENCE_SPLIT_RE)
+      .map((sentence) => sentence.trim())
+      .filter((sentence) => sentence !== "");
+
+    for (const [sentIndex, sentence] of sentences.entries()) {
+      appendSplitUnit(state, sentence, sentIndex === 0 ? sep : " ");
+    }
+  }
+}
+
+function splitOversizedUnit(unit: string, budget: number): string[] {
+  const words = unit.split(/\s+/u).filter((word) => word !== "");
+
+  if (words.length <= 1) {
+    const slices: string[] = [];
+
+    for (let offset = 0; offset < unit.length; offset += budget) {
+      slices.push(unit.slice(offset, offset + budget));
+    }
+
+    return slices;
+  }
+
+  return words;
+}
+
 // Mirrors the old wrapText preprocessing: leading mentions stripped, a blank
 // line forced before a trailing hashtag block, "\n\n" starts a spaced paragraph,
 // single "\n" a plain line break. Like X, links, mentions, and hashtags render
 // in the theme accent color at regular weight: one block host per paragraph
 // carries the runs as inline text, so wrapping flows like normal text.
 export function buildTextParagraphs(rawText: string, style: Style, accent: string): Node[] {
-  const cleaned = rawText
-    // Strip leading "@mention " prefixes before paragraph processing.
-    .replace(/^(?:@\w+\s*)+/u, "")
-    .trimStart()
-    .replace(HASHTAG_BLOCK_RE, "\n\n$<hashtagBlock>");
+  const cleaned = cleanTweetText(rawText);
 
   const paragraphs = cleaned.split(/\n\n+/u);
 
@@ -429,7 +893,13 @@ export function buildTextParagraphs(rawText: string, style: Style, accent: strin
   });
 }
 
-function headerRow(colors: ThemeColors, failedUrls: Set<string>, tweet: TweetData): Node {
+function headerRow(
+  colors: ThemeColors,
+  failedUrls: Set<string>,
+  tweet: TweetData,
+  contentWidth: number,
+  pageBadge?: string,
+): Node {
   const language = getTranslationLanguage(tweet);
 
   return box({
@@ -443,9 +913,22 @@ function headerRow(colors: ThemeColors, failedUrls: Set<string>, tweet: TweetDat
                 color: colors.text,
                 fontSize: LAYOUT.FONT_SIZE_NAME,
                 fontWeight: 700,
+                ...TRUNCATE,
               }),
+              ...(pageBadge === undefined
+                ? []
+                : [
+                    text(pageBadge, {
+                      color: colors.secondaryText,
+                      flexShrink: 0,
+                      fontSize: CONT_FONT_SIZE,
+                      fontWeight: 700,
+                      marginLeft: "auto",
+                      whiteSpace: "nowrap",
+                    }),
+                  ]),
             ],
-            style: { width: CHAIN_CONTENT_WIDTH },
+            style: { alignItems: "baseline", flexDirection: "row", gap: 8, width: contentWidth },
           }),
           box({
             children: [
@@ -462,7 +945,7 @@ function headerRow(colors: ThemeColors, failedUrls: Set<string>, tweet: TweetDat
               flexDirection: "row",
               flexWrap: "wrap",
               marginTop: 2,
-              width: CHAIN_CONTENT_WIDTH,
+              width: contentWidth,
             },
           }),
         ],
@@ -529,7 +1012,13 @@ function translationBadge(language: string, colors: ThemeColors, fontSize: numbe
   ];
 }
 
-function replyChainItem(colors: ThemeColors, failedUrls: Set<string>, tweet: TweetData, video?: VideoEmbed): Node {
+function replyChainItem(
+  colors: ThemeColors,
+  failedUrls: Set<string>,
+  tweet: TweetData,
+  chainContentWidth: number,
+  video?: VideoEmbed,
+): Node {
   const avatar = avatarOrFallback(tweet.authorAvatarUrl, LAYOUT.AVATAR_SIZE, colors, failedUrls);
 
   // Reply avatars must not take space in the flex column and push the chain down.
@@ -565,7 +1054,7 @@ function replyChainItem(colors: ThemeColors, failedUrls: Set<string>, tweet: Twe
               display: "flex",
               flexDirection: "row",
               flexWrap: "wrap",
-              width: CHAIN_CONTENT_WIDTH,
+              width: chainContentWidth,
             },
           }),
           box({
@@ -575,18 +1064,18 @@ function replyChainItem(colors: ThemeColors, failedUrls: Set<string>, tweet: Twe
                 color: colors.text,
                 fontSize: REPLY_FONT_SIZE_TEXT,
                 lineHeight: LAYOUT.LINE_HEIGHT,
-                width: CHAIN_CONTENT_WIDTH,
+                width: chainContentWidth,
               },
               colors.accent,
             ),
             style: { marginTop: LAYOUT.TEXT_GAP },
           }),
-          ...tweetExtrasNodes(colors, CHAIN_CONTENT_WIDTH, failedUrls, tweet, video),
+          ...tweetExtrasNodes(colors, chainContentWidth, failedUrls, tweet, video),
           ...(tweet.quote
-            ? [quoteBox(colors, failedUrls, CHAIN_CONTENT_WIDTH, tweet.quote, hasTweetExtras(tweet), video)]
+            ? [quoteBox(colors, failedUrls, chainContentWidth, tweet.quote, hasTweetExtras(tweet), video)]
             : []),
         ],
-        style: { width: CHAIN_CONTENT_WIDTH },
+        style: { width: chainContentWidth },
       }),
     ],
   });
@@ -648,8 +1137,8 @@ function hasTweetExtras(tweet: TweetData): boolean {
   return getFirstMedia(tweet.media) !== null || tweet.article != null || tweet.card != null;
 }
 
-// Keep quote text beside the avatar as in the canvas renderer. The preceding
-// media/article already supplies its own bottom gap, so it must not get another one.
+// Matches X's quote card: inline 20px avatar on the header row so quote text spans
+// the full inner width, and a 2px vertical left bar for Level 3 nested quotes.
 function quoteBox(
   colors: ThemeColors,
   failedUrls: Set<string>,
@@ -659,51 +1148,55 @@ function quoteBox(
   video?: VideoEmbed,
 ): Node {
   const innerWidth = outerWidth - QUOTE_PADDING * 2;
-  const textWidth = innerWidth - QUOTE_AVATAR_SIZE - LAYOUT.AVATAR_GAP;
+  const headerNameWidth = innerWidth - QUOTE_AVATAR_SIZE - QUOTE_HEADER_GAP;
 
   const children: Node[] = [
     box({
       children: [
         avatarOrFallback(quote.authorAvatarUrl, QUOTE_AVATAR_SIZE, colors, failedUrls),
         box({
-          children: [
-            box({
-              children: nameRowNodes(colors, QUOTE_FONT_SIZE_NAME, quote),
-              style: {
-                alignItems: "baseline",
-                display: "flex",
-                flexDirection: "row",
-                flexWrap: "wrap",
-                width: textWidth,
-              },
-            }),
-            box({
-              children: buildTextParagraphs(
-                quote.text,
-                {
-                  color: colors.text,
-                  fontSize: QUOTE_FONT_SIZE_TEXT,
-                  lineHeight: LAYOUT.LINE_HEIGHT,
-                  width: textWidth,
-                },
-                colors.accent,
-              ),
-              style: { marginTop: LAYOUT.TEXT_GAP },
-            }),
-          ],
-          style: { width: textWidth },
+          children: nameRowNodes(colors, QUOTE_FONT_SIZE_NAME, quote),
+          style: {
+            alignItems: "baseline",
+            display: "flex",
+            flexDirection: "row",
+            flexWrap: "wrap",
+            width: headerNameWidth,
+          },
         }),
       ],
       style: {
+        alignItems: "center",
         display: "flex",
         flexDirection: "row",
-        gap: LAYOUT.AVATAR_GAP,
+        gap: QUOTE_HEADER_GAP,
         width: innerWidth,
       },
     }),
+    ...(quote.text.trim() === ""
+      ? []
+      : [
+          box({
+            children: buildTextParagraphs(
+              quote.text,
+              {
+                color: colors.text,
+                fontSize: QUOTE_FONT_SIZE_TEXT,
+                lineHeight: LAYOUT.LINE_HEIGHT,
+                width: innerWidth,
+              },
+              colors.accent,
+            ),
+            style: { marginTop: 6 },
+          }),
+        ]),
   ];
 
   children.push(...tweetExtrasNodes(colors, innerWidth, failedUrls, quote, video));
+
+  if (quote.quote) {
+    children.push(innerQuoteBox(colors, failedUrls, innerWidth, quote.quote));
+  }
 
   return box({
     style: {
@@ -717,6 +1210,177 @@ function quoteBox(
     },
     children,
   });
+}
+
+function innerQuoteBox(colors: ThemeColors, failedUrls: Set<string>, outerWidth: number, innerQuote: TweetData): Node {
+  const rowWidth = outerWidth - INNER_QUOTE_BAR_INDENT;
+  const contentWidth = rowWidth - INNER_QUOTE_BAR_WIDTH - INNER_QUOTE_BAR_GAP;
+  const headerNameWidth = contentWidth - INNER_QUOTE_AVATAR_SIZE - QUOTE_HEADER_GAP;
+  // Collapse paragraph breaks into single line breaks so one block owns the 4-line clamp.
+  const collapsedText = cleanTweetText(innerQuote.text).replaceAll(/\n\n+/gu, "\n").trim();
+  const attachment = innerQuoteAttachmentNode(colors, failedUrls, contentWidth, innerQuote);
+
+  const contentChildren: Node[] = [
+    box({
+      children: [
+        avatarOrFallback(innerQuote.authorAvatarUrl, INNER_QUOTE_AVATAR_SIZE, colors, failedUrls),
+        box({
+          children: nameRowNodes(colors, INNER_QUOTE_FONT_SIZE_NAME, innerQuote),
+          style: {
+            alignItems: "baseline",
+            display: "flex",
+            flexDirection: "row",
+            flexWrap: "wrap",
+            width: headerNameWidth,
+          },
+        }),
+      ],
+      style: {
+        alignItems: "center",
+        display: "flex",
+        flexDirection: "row",
+        gap: QUOTE_HEADER_GAP,
+        width: contentWidth,
+      },
+    }),
+    ...(collapsedText === ""
+      ? []
+      : [
+          box({
+            children: buildTextParagraphs(
+              collapsedText,
+              {
+                color: colors.text,
+                fontSize: INNER_QUOTE_FONT_SIZE_TEXT,
+                lineClamp: INNER_QUOTE_MAX_LINES,
+                lineHeight: LAYOUT.LINE_HEIGHT,
+                width: contentWidth,
+              },
+              colors.accent,
+            ),
+            style: { marginTop: LAYOUT.TEXT_GAP },
+          }),
+        ]),
+    ...(attachment === null ? [] : [attachment]),
+  ];
+
+  return box({
+    children: [
+      box({
+        style: {
+          backgroundColor: colors.border,
+          borderRadius: 1,
+          flexShrink: 0,
+          width: INNER_QUOTE_BAR_WIDTH,
+        },
+      }),
+      box({
+        children: contentChildren,
+        style: { marginLeft: INNER_QUOTE_BAR_GAP, width: contentWidth },
+      }),
+    ],
+    style: {
+      alignItems: "stretch",
+      flexDirection: "row",
+      marginLeft: INNER_QUOTE_BAR_INDENT,
+      marginTop: 10,
+      width: rowWidth,
+    },
+  });
+}
+
+function innerQuoteAttachmentNode(
+  colors: ThemeColors,
+  failedUrls: Set<string>,
+  contentWidth: number,
+  tweet: TweetData,
+): Node | null {
+  const media = getFirstMedia(tweet.media);
+
+  if (media) {
+    const mediaUrl = getMediaImageUrl(media);
+
+    if (mediaUrl !== "" && !failedUrls.has(mediaUrl)) {
+      const naturalHeight = scaledHeight(media.width, media.height, contentWidth);
+      const renderHeight = Math.min(naturalHeight, INNER_QUOTE_MEDIA_MAX_HEIGHT);
+
+      // Keep tall/portrait media uncropped by scaling width proportionally when height hits the cap.
+      const renderWidth =
+        naturalHeight > INNER_QUOTE_MEDIA_MAX_HEIGHT
+          ? Math.round((media.width / media.height) * renderHeight)
+          : contentWidth;
+
+      const isVideo = media.type === "video" || media.type === "gif";
+
+      return box({
+        children: [
+          image({
+            src: mediaUrl,
+            style: { height: renderHeight, objectFit: "cover", width: renderWidth },
+          }),
+          ...(isVideo ? [playButtonOverlay(renderWidth, renderHeight)] : []),
+        ],
+        style: {
+          backgroundColor: colors.background,
+          borderRadius: INNER_QUOTE_MEDIA_RADIUS,
+          height: renderHeight,
+          marginTop: 8,
+          overflow: "hidden",
+          position: "relative",
+          width: renderWidth,
+        },
+      });
+    }
+  }
+
+  const label = getInnerQuoteAttachmentLabel(tweet);
+
+  if (label === null) {
+    return null;
+  }
+
+  return box({
+    children: [
+      text(label, {
+        color: colors.secondaryText,
+        fontSize: LAYOUT.FONT_SIZE_STATS,
+      }),
+    ],
+    style: {
+      alignSelf: "flex-start",
+      borderColor: colors.border,
+      borderRadius: 6,
+      borderStyle: "solid",
+      borderWidth: 1,
+      marginTop: 6,
+      paddingBottom: 2,
+      paddingLeft: 8,
+      paddingRight: 8,
+      paddingTop: 2,
+    },
+  });
+}
+
+function getInnerQuoteAttachmentLabel(tweet: TweetData): string | null {
+  const media = getFirstMedia(tweet.media);
+
+  if (media?.type === "video") {
+    return "Video attached";
+  }
+
+  if (media?.type === "gif") {
+    return "GIF attached";
+  }
+
+  if (media) {
+    return "Photo attached";
+  }
+
+  if (tweet.article) {
+    return `Article: ${tweet.article.title}`;
+  }
+
+  return null;
 }
 
 function articleBlock(colors: ThemeColors, contentWidth: number, article: ArticleData): Node {
