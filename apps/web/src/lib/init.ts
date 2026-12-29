@@ -2,6 +2,9 @@ import {
   bindThemeParamsCssVars,
   emitEvent,
   init,
+  isMiniAppDark,
+  isMiniAppMounted,
+  miniAppBackgroundColorRGB,
   mockTelegramEnv,
   mountBackButton,
   mountClosingBehavior,
@@ -81,6 +84,26 @@ export function initTMA(): void {
   mountComponents();
 
   restoreInitData();
+}
+
+export function syncTheme(): void {
+  const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+  const apply = () => {
+    const hasTelegramTheme = isMiniAppMounted() && miniAppBackgroundColorRGB() !== undefined;
+    document.documentElement.classList.toggle("dark", hasTelegramTheme ? isMiniAppDark() : systemDark.matches);
+  };
+
+  apply();
+  systemDark.addEventListener("change", apply);
+
+  // Subscribe to both: isMiniAppDark lags behind miniAppBackgroundColorRGB
+  // inside @telegram-apps/signals on light-to-dark transitions, while
+  // empty-to-light transitions only change miniAppBackgroundColorRGB.
+  if (isMiniAppMounted()) {
+    isMiniAppDark.sub(apply);
+    miniAppBackgroundColorRGB.sub(apply);
+  }
 }
 
 /**

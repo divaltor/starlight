@@ -1,6 +1,6 @@
 import { StartClient } from "@tanstack/react-start/client";
 import { hydrateRoot } from "react-dom/client";
-import { initTMA } from "@/lib/init";
+import { initTMA, syncTheme } from "@/lib/init";
 import { mockEnv } from "@/lib/mock-env";
 
 // One-time TMA initialization on client hydration
@@ -22,7 +22,9 @@ async function initializeClient() {
   }
 }
 
-// Initialize TMA before hydrating
+// Initialize TMA and sync color scheme before hydrating
 await initializeClient();
+
+syncTheme();
 
 hydrateRoot(document, <StartClient />);

@@ -5,6 +5,7 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+	color-scheme: light;
 	--radius: 0.5rem;
 	--background: oklch(97.788% 0.004 56.375);
 	--foreground: oklch(23.574% 0.066 313.189);
@@ -24,6 +25,28 @@
 	--border: oklch(91.586% 0.006 53.44);
 	--input: oklch(91.586% 0.006 53.44);
 	--ring: oklch(75% 0.12 55);
+}
+
+.dark {
+	color-scheme: dark;
+	--background: oklch(16.5% 0.006 56);
+	--foreground: oklch(93.5% 0.008 60);
+	--card: oklch(20.5% 0.007 56);
+	--card-foreground: oklch(93.5% 0.008 60);
+	--popover: oklch(21.5% 0.007 56);
+	--popover-foreground: oklch(93.5% 0.008 60);
+	--primary: oklch(82% 0.09 68);
+	--primary-foreground: oklch(24% 0.065 40);
+	--secondary: oklch(34% 0.055 343);
+	--secondary-foreground: oklch(91% 0.04 343);
+	--muted: oklch(25% 0.008 56);
+	--muted-foreground: oklch(70% 0.014 60);
+	--accent: oklch(26% 0.009 56);
+	--accent-foreground: oklch(93.5% 0.008 60);
+	--destructive: oklch(68% 0.18 22.37);
+	--border: oklch(100% 0 0 / 12%);
+	--input: oklch(100% 0 0 / 16%);
+	--ring: oklch(72% 0.11 58);
 }
 
 @theme inline {
