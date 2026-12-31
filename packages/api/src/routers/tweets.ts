@@ -1,4 +1,5 @@
 import { ORPCError } from "@orpc/client";
+import { call } from "@orpc/server";
 import { and, db, or, param } from "@starlight/utils";
 import type { User } from "@starlight/utils";
 import { z } from "zod";
@@ -40,7 +41,6 @@ export const listUserTweets = maybeAuthProcedure.input(TweetsQuery).handler(asyn
     if (!targetUser) {
       throw new ORPCError("NOT_FOUND", {
         message: "User not found",
-        status: 404,
       });
     }
   } else if (user) {
@@ -52,7 +52,6 @@ export const listUserTweets = maybeAuthProcedure.input(TweetsQuery).handler(asyn
     // Anonymous cannot request own tweets without specifying a username
     throw new ORPCError("UNAUTHORIZED", {
       message: "Unauthorized",
-      status: 401,
     });
   }
 
@@ -62,11 +61,10 @@ export const listUserTweets = maybeAuthProcedure.input(TweetsQuery).handler(asyn
   if (!(isSelf || targetUser?.isPublic === true)) {
     throw new ORPCError("UNAUTHORIZED", {
       message: "Unauthorized",
-      status: 401,
     });
   }
 
-  return await retrieveUserTweets({
+  return await call(retrieveUserTweets, {
     // biome-ignore lint/style/noNonNullAssertion: We know targetUser is not null
     userId: targetUser!.id,
     cursor,
@@ -130,8 +128,7 @@ export const retrieveUserTweets = no
         nextCursor: null,
       };
     }
-  })
-  .callable();
+  });
 
 export const listArtistTweets = publicProcedure
   .input(TweetsQuery.omit({ username: true }).extend({ username: z.string().min(1) }))
@@ -207,7 +204,6 @@ export const deletePhoto = protectedProcedure
     if (!photo) {
       throw new ORPCError("NOT_FOUND", {
         message: "Photo not found",
-        status: 404,
       });
     }
 

@@ -12,21 +12,22 @@ import type {
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import { context, metrics, propagation, ROOT_CONTEXT, SpanStatusCode, trace } from "@opentelemetry/api";
 import type { Context, Link, Span } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from "@opentelemetry/core";
 import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
 import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
-import type { SpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import type { SpanProcessor } from "@opentelemetry/sdk-trace";
+import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { ATTR_ERROR_TYPE, ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
 import { registerTelemetry } from "ai";
 import type { MiddlewareFn } from "grammy";
 import type { OpenRouter } from "@/ai/openrouter";
 import type { LangfuseConfig, OtlpConfig } from "@/env";
 
-let provider: NodeTracerProvider | undefined;
+let provider: TracerProvider | undefined;
 let shutdownPromise: Promise<void> | undefined;
 const INSTRUMENTATION_NAME = "starlight-bot";
 const PI_MODEL_REQUEST_SPAN = "pi.ai.request";
@@ -84,22 +85,25 @@ export function initTelemetry(backends: TelemetryConfig): void {
 
   if (backends.otlp) {
     spanProcessors.push(
-      new BatchSpanProcessor(
-        new OTLPTraceExporter({
+      new BatchSpanProcessor({
+        exporter: new OTLPTraceExporter({
           url: signalEndpoint(backends.otlp.endpoint, "traces"),
           headers: { ...backends.otlp.headers, "X-Axiom-Dataset": backends.otlp.axiomDatasets.traces },
         }),
-      ),
+      }),
     );
   }
 
-  provider = new NodeTracerProvider({ resource, spanProcessors });
-  provider.register();
+  provider = new TracerProvider({ resource, spanProcessors });
+  trace.setGlobalTracerProvider(provider);
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  propagation.setGlobalPropagator(
+    new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()] }),
+  );
 }
 
 // Effect's OtelLogger owns the LoggerProvider, so the runtime flushes it on dispose.
 export function createOtlpLogProcessor(otlp: OtlpConfig): LogRecordProcessor {
-  // sdk-logs 0.22x takes the exporter inside an options object.
   return new BatchLogRecordProcessor({
     exporter: new OTLPLogExporter({
       url: signalEndpoint(otlp.endpoint, "logs"),

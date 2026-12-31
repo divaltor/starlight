@@ -79,6 +79,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
   { crossUser: true, pending: true },
 ])("test_collects_photos_per_user_when_%j", async (params) => {
   const { and, db } = await import("@starlight/utils");
+  const { call } = await import("@orpc/server");
   const { retrieveUserTweets } = await import("@starlight/api/routers/tweets");
   const { Scraper } = await import("@the-convocation/twitter-scraper");
   const { imagesQueue, imagesWorker } = await import("@/queue/image-collector");
@@ -223,7 +224,7 @@ test.skipIf(process.env.PHOTO_PIPELINE_INTEGRATION !== "1").each([
       .all();
 
     expect(availablePhotos.map((photo) => photo.id)).toEqual(params.crossUser ? ["101"] : ["2"]);
-    const gallery = await retrieveUserTweets({ userId, limit: 30 });
+    const gallery = await call(retrieveUserTweets, { userId, limit: 30 });
     expect(gallery.tweets.flatMap((item) => item.photos.map((photo) => photo.id))).toEqual(
       params.crossUser ? ["101"] : ["2"],
     );

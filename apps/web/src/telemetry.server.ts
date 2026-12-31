@@ -1,13 +1,14 @@
 import { context, propagation, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from "@opentelemetry/core";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
-import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { ATTR_HTTP_RESPONSE_STATUS_CODE, ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
 import env from "@/env.server";
 
 declare global {
-  var starlightWebTracerProvider: NodeTracerProvider | undefined;
+  var starlightWebTracerProvider: TracerProvider | undefined;
   var starlightWebTelemetryShutdown: Promise<void> | undefined;
 }
 
@@ -17,8 +18,8 @@ if (globalThis.starlightWebTracerProvider === undefined) {
   const spanProcessors =
     otlpEndpoint !== undefined && otlpEndpoint.length > 0
       ? [
-          new BatchSpanProcessor(
-            new OTLPTraceExporter({
+          new BatchSpanProcessor({
+            exporter: new OTLPTraceExporter({
               url: `${otlpEndpoint}/v1/traces`,
               headers: Object.fromEntries(
                 env.OTEL_EXPORTER_OTLP_HEADERS.split(",").flatMap((pair) => {
@@ -33,16 +34,20 @@ if (globalThis.starlightWebTracerProvider === undefined) {
                 }),
               ),
             }),
-          ),
+          }),
         ]
       : [];
 
-  const provider = new NodeTracerProvider({
+  const provider = new TracerProvider({
     resource: resourceFromAttributes({ [ATTR_SERVICE_NAME]: "starlight-web" }),
     spanProcessors,
   });
 
-  provider.register();
+  trace.setGlobalTracerProvider(provider);
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  propagation.setGlobalPropagator(
+    new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()] }),
+  );
   globalThis.starlightWebTracerProvider = provider;
 }
 

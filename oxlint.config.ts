@@ -53,7 +53,7 @@ export default defineConfig({
   jsPlugins: [
     ...jsPlugins.jsPlugins,
     ...shadcn.jsPlugins,
-    { name: "landmines-testing", specifier: "@interfere/landmines/testing" },
+    { name: "landmines-testing", specifier: "@interfere/landmines" },
   ],
   settings: jsPluginSettings,
   rules: {
@@ -86,6 +86,8 @@ export default defineConfig({
     "github/no-then": "off",
     "promise/prefer-await-to-then": "off",
     "promise/prefer-await-to-callbacks": "off",
+    // Recovery branches intentionally omit unused errors; rethrows must still preserve their cause.
+    "preserve-caught-error": ["error", { requireCatchParameter: false }],
     // Anti-slop permits unknown rejection causes, but catch-error-name would rename them back to error.
     "unicorn/catch-error-name": ["error", { ignore: ["^cause$"] }],
     // Non-null assertions are the repo convention for middleware-guaranteed

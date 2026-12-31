@@ -187,8 +187,7 @@ function HeroCollage({ isHomeIdle }: { isHomeIdle: boolean }) {
   }, []);
 
   const randomQuery = useQuery({
-    ...orpc.tweets.random.queryOptions({ retry: false }),
-    queryKey: ["tweets-random"],
+    ...orpc.tweets.random.queryOptions({ retry: false, queryKey: ["tweets-random"] }),
     enabled: true,
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: Number.POSITIVE_INFINITY,
@@ -234,8 +233,7 @@ export const Route = createFileRoute("/")({
   loader: ({ context: { queryClient } }) => {
     void queryClient
       .query({
-        ...orpc.tweets.random.queryOptions({ retry: false }),
-        queryKey: ["tweets-random"],
+        ...orpc.tweets.random.queryOptions({ retry: false, queryKey: ["tweets-random"] }),
       })
       .catch(() => {
         // Prefetch failures are rendered by the query consumer.

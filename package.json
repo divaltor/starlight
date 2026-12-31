@@ -8,11 +8,11 @@
       "packages/*"
     ],
     "catalog": {
-      "tsdown": "0.23.10",
-      "@orpc/server": "1.17.4",
-      "@orpc/client": "1.17.4",
+      "tsdown": "0.23.13",
+      "@orpc/server": "2.0.1",
+      "@orpc/client": "2.0.1",
       "zod": "4.6.7",
-      "grammy": "1.48.0"
+      "grammy": "1.48.1"
     }
   },
   "scripts": {
@@ -40,30 +40,30 @@
   "dependencies": {},
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
-    "@effect/tsgo": "0.78.0",
-    "@interfere/landmines": "0.1.1",
+    "@effect/tsgo": "0.81.1",
+    "@interfere/landmines": "0.5.0",
     "@shadcn/lint": "0.2.5",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-sonarjs": "4.2.3",
     "lefthook": "2.3.3",
-    "oxfmt": "0.83.0",
-    "oxlint": "1.96.0",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
     "oxlint-plugin-react-doctor": "0.9.23",
-    "oxlint-tsgolint": "7.0.2009",
-    "tsdown": "0.23.10",
-    "turbo": "2.11.17",
-    "typescript": "7.1.0-beta",
-    "ultracite": "8.3.2"
+    "oxlint-tsgolint": "7.1.2000",
+    "tsdown": "0.23.13",
+    "turbo": "2.11.19",
+    "typescript": "7.1.2",
+    "ultracite": "8.4.4"
   },
   "packageManager": "bun@1.5.0",
   "overrides": {
-    "@opentelemetry/core": "2.12.1",
+    "@opentelemetry/core": "3.2.0",
     "bun-types": "1.5.0",
-    "fast-uri": "4.2.2",
-    "find-my-way": "9.10.0",
+    "fast-uri": "4.2.4",
+    "find-my-way": "9.11.0",
     "lodash": "4.18.1",
-    "valibot": "1.5.0"
+    "valibot": "1.6.0"
   },
   "engines": {
     "bun": ">=1.5.0"

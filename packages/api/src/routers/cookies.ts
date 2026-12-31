@@ -14,7 +14,6 @@ export const saveCookies = protectedProcedure.input(cookiesSchema).handler(async
   if (context.databaseUserId === "") {
     throw new ORPCError("UNAUTHORIZED", {
       message: "Unauthorized",
-      status: 401,
     });
   }
 
@@ -22,7 +21,6 @@ export const saveCookies = protectedProcedure.input(cookiesSchema).handler(async
   if (!input.cookies?.trim()) {
     throw new ORPCError("BAD_REQUEST", {
       message: "Invalid cookies",
-      status: 400,
     });
   }
 
@@ -66,7 +64,6 @@ export const deleteCookies = protectedProcedure.handler(async ({ context }) => {
   if (!context.databaseUserId) {
     throw new ORPCError("UNAUTHORIZED", {
       message: "Unauthorized",
-      status: 401,
     });
   }
 

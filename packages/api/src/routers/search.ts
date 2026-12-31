@@ -44,7 +44,6 @@ export const searchImages = maybeAuthProcedure
     if (ownOnly && !user) {
       throw new ORPCError("UNAUTHORIZED", {
         message: "Authentication required for personal search",
-        status: 401,
       });
     }
 
@@ -58,7 +57,6 @@ export const searchImages = maybeAuthProcedure
       if (!dbUser) {
         throw new ORPCError("NOT_FOUND", {
           message: "User not found",
-          status: 404,
         });
       }
 
@@ -69,9 +67,7 @@ export const searchImages = maybeAuthProcedure
     const text = await resolveQueryEmbedding(async () => await context.generateTextEmbedding(query, requestId), query);
 
     if (!text) {
-      throw new ORPCError("Failed to search images", {
-        status: 500,
-      });
+      throw new ORPCError("Failed to search images");
     }
 
     let cursorData: SearchCursorPayload | null = null;

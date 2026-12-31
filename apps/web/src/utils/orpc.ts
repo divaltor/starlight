@@ -1,6 +1,5 @@
-import { createORPCClient } from "@orpc/client";
+import { createORPCClient, RPCJsonSerializer } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
-import { StandardRPCJsonSerializer } from "@orpc/client/standard";
 import { createRouterClient } from "@orpc/server";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import type { AppRouterClient } from "@starlight/api/routers/index";
@@ -12,39 +11,29 @@ import { retrieveRawInitData } from "@telegram-apps/sdk-react";
 import { z } from "zod";
 import { createApiContext } from "@/api.server";
 
-const serializer = new StandardRPCJsonSerializer({
-  customJsonSerializers: [],
-});
+const serializer = new RPCJsonSerializer();
 
 const serializedDataSchema = z.object({
   json: z.unknown(),
-  meta: z.array(z.tuple([z.number()], z.union([z.string(), z.number()]))),
+  meta: z.array(z.tuple([z.string()], z.union([z.string(), z.number()]))).optional(),
 });
 
 export function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        queryKeyHashFn: (queryKey) => {
-          const [json, meta] = serializer.serialize(queryKey);
-
-          return JSON.stringify({ json, meta });
-        },
+        queryKeyHashFn: (queryKey) => JSON.stringify(serializer.serializeJson(queryKey)),
         staleTime: 60 * 1000,
       },
       dehydrate: {
         shouldDehydrateQuery: (query) => defaultShouldDehydrateQuery(query) || query.state.status === "pending",
-        serializeData: (data) => {
-          const [json, meta] = serializer.serialize(data);
-
-          return { json, meta };
-        },
+        serializeData: (data) => serializer.serializeJson(data),
       },
       hydrate: {
         deserializeData: (data: z.input<typeof serializedDataSchema>) => {
           const serialized = serializedDataSchema.parse(data);
 
-          return serializer.deserialize(serialized.json, serialized.meta);
+          return serializer.deserializeJson(serialized);
         },
       },
     },
@@ -74,7 +63,7 @@ const getORPCClient = createIsomorphicFn()
 
     return createORPCClient(
       new RPCLink({
-        url: `${window.location.origin}/api/rpc`,
+        url: "/api/rpc",
         headers: {
           Authorization: rawInitData,
         },

@@ -27,25 +27,26 @@
     "@starlight/crypto": "workspace:*",
     "@starlight/utils": "workspace:*",
     "@the-convocation/twitter-scraper": "0.22.3",
-    "bullmq": "6.7.16",
+    "bullmq": "6.9.13",
     "date-fns": "4.4.0",
-    "effect": "4.2.1",
+    "effect": "4.2.3",
     "grammy": "catalog:",
     "pino": "10.4.0",
     "pino-pretty": "13.2.0",
     "sharp": "0.35.6",
-    "takumi-js": "2.23.2",
+    "takumi-js": "2.26.3",
     "tough-cookie": "6.1.1",
-    "user-agents": "2.1.278",
+    "user-agents": "2.1.291",
     "youtube-dl-exec": "3.1.20"
   },
   "devDependencies": {
-    "@mswjs/interceptors": "0.45.15",
-    "@types/bun": "1.4.5",
-    "msw": "3.0.11",
+    "@mswjs/interceptors": "0.45.16",
+    "@orpc/server": "catalog:",
+    "@types/bun": "1.5.0",
+    "msw": "3.0.13",
     "tsdown": "catalog:"
   },
   "peerDependencies": {
-    "typescript": "7.1.0-beta"
+    "typescript": "7.1.2"
   }
 }

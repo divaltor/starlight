@@ -29,9 +29,9 @@
     "@prisma/orm-target-postgres": "8.0.1",
     "@prisma/orm-toolchain": "8.0.1",
     "dotenv": "18.0.10",
-    "effect": "4.2.1",
+    "effect": "4.2.3",
     "pg": "8.23.1",
-    "prisma": "8.0.1",
+    "prisma": "8.0.2",
     "sqids": "0.3.0",
     "temporal-polyfill": "1.0.9"
   },
@@ -40,6 +40,6 @@
     "tsdown": "catalog:"
   },
   "peerDependencies": {
-    "typescript": "7.1.0-beta"
+    "typescript": "7.1.2"
   }
 }

@@ -1,15 +1,20 @@
 // biome-ignore-all lint/style/useFilenamingConvention: TanStack file route requires "$" in filename for dynamic segments
-import { onError } from "@orpc/server";
+import { COMMON_ERROR_STATUSES, onError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
-import { CORSPlugin } from "@orpc/server/plugins";
+import { CORSHandlerPlugin } from "@orpc/server/plugins";
 import { appRouter } from "@starlight/api/routers/index";
 import { createFileRoute } from "@tanstack/react-router";
 import { corsOrigin, createApiContext } from "@/api.server";
 import { traceRpcRequest } from "@/telemetry.server";
 
 const rpcHandler = new RPCHandler(appRouter, {
+  errorStatuses: {
+    ...COMMON_ERROR_STATUSES,
+    "Service not available, sorry!": 500,
+    "Failed to search images": 500,
+  },
   plugins: [
-    new CORSPlugin({
+    new CORSHandlerPlugin({
       origin: corsOrigin,
       allowMethods: ["GET", "POST", "OPTIONS"],
       allowHeaders: ["Content-Type", "Authorization", "X-Request-Id", "traceparent", "tracestate", "baggage"],

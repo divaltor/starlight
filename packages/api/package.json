@@ -20,10 +20,10 @@
   },
   "devDependencies": {
     "tsdown": "catalog:",
-    "@types/bun": "1.4.5"
+    "@types/bun": "1.5.0"
   },
   "peerDependencies": {
-    "typescript": "7.1.0-beta"
+    "typescript": "7.1.2"
   },
   "dependencies": {
     "@orpc/client": "catalog:",
@@ -33,7 +33,7 @@
     "@starlight/utils": "workspace:*",
     "@telegram-apps/init-data-node": "2.0.10",
     "date-fns": "4.4.0",
-    "effect": "4.2.1",
+    "effect": "4.2.3",
     "zod": "catalog:"
   }
 }

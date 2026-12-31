@@ -1,4 +1,3 @@
-import type { ProfileResult } from "@starlight/api/routers/index";
 import type { TweetData, TweetsPageResult } from "@starlight/api/types/tweets";
 import TriangleAlertIcon from "@hugeicons/core-free-icons/TriangleAlertIcon";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -30,7 +29,7 @@ function TwitterArtViewer() {
   const [urlQuery, setUrlQuery] = useQueryState("q", parseAsString.withDefault(""));
   const [inputValue, setInputValue] = useState(urlQuery);
 
-  const { data: profile, error: profileError } = useQuery<ProfileResult>(
+  const { data: profile, error: profileError } = useQuery(
     orpc.profiles.get.queryOptions({
       queryKey: ["profile"],
       enabled: (rawInitData?.length ?? 0) > 0,

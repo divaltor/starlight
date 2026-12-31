@@ -46,7 +46,6 @@ export const getUserProfile = protectedProcedure.output(UserProfileSchema).handl
   if (!userProfile) {
     throw new ORPCError("NOT_FOUND", {
       message: "User not found",
-      status: 404,
     });
   }
 

@@ -24,7 +24,6 @@ export const authMiddleware = o.middleware(async ({ next, context }) => {
   if (auth === null || auth === "") {
     throw new ORPCError("UNAUTHORIZED", {
       message: "Unauthorized: No init data provided",
-      status: 401,
     });
   }
 
@@ -34,7 +33,6 @@ export const authMiddleware = o.middleware(async ({ next, context }) => {
     } catch {
       throw new ORPCError("BAD_REQUEST", {
         message: "Invalid init data",
-        status: 400,
       });
     }
   }
@@ -44,7 +42,6 @@ export const authMiddleware = o.middleware(async ({ next, context }) => {
   if (!parsedData.user) {
     throw new ORPCError("BAD_REQUEST", {
       message: "Invalid init data: No user found",
-      status: 400,
     });
   }
 
@@ -55,7 +52,6 @@ export const authMiddleware = o.middleware(async ({ next, context }) => {
   if (!databaseUser) {
     throw new ORPCError("NOT_FOUND", {
       message: "User not found",
-      status: 404,
     });
   }
 
@@ -69,7 +65,7 @@ export const authMiddleware = o.middleware(async ({ next, context }) => {
   });
 });
 
-export const optionalAuthMiddleware = o.middleware(({ next, context }) => {
+export const optionalAuthMiddleware = o.middleware(async ({ next, context }) => {
   let user: AuthContextUser | undefined;
 
   const auth = context.request.headers.get("Authorization");
@@ -86,7 +82,7 @@ export const optionalAuthMiddleware = o.middleware(({ next, context }) => {
     }
   }
 
-  return next({
+  return await next({
     context: {
       ...context,
       user,

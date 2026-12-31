@@ -119,7 +119,7 @@ function RouteComponent() {
               isSubmitting={isSubmitting}
               newCookies={newCookies}
               onDelete={() => {
-                deleteCookiesMutation.mutate({});
+                deleteCookiesMutation.mutate();
               }}
               onSave={(cookies) => {
                 saveCookiesMutation.mutate({ cookies });
